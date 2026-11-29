@@ -265,7 +265,11 @@ bool create_instance() {
         vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
         std::vector<VkExtensionProperties> all(n);
         vkEnumerateInstanceExtensionProperties(nullptr, &n, all.data());
+#ifdef __APPLE__   // (macOS: SDL's Cocoa window takes a CAMetalLayer's surface)
+        for (const char* want : {"VK_EXT_metal_surface"})
+#else
         for (const char* want : {"VK_KHR_xlib_surface", "VK_KHR_xcb_surface", "VK_KHR_wayland_surface"})
+#endif
             if (has_extension(all, want)) exts[n_exts++] = want;
     }
 #endif

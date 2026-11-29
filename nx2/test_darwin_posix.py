@@ -125,6 +125,15 @@ int main(void) {
     CHECK(ms.ullTotalPhys == total && ms.ullAvailPhys > 0 && ms.ullAvailPhys <= total);
     char exe[1024];
     CHECK(GetModuleFileNameA(NULL, exe, sizeof exe) > 0 && exe[0] == '/');
+    /* (the libraries setup.sh installs, by their Windows names: Homebrew's SDL, the Vulkan loader) */
+    static const char *libs[][2] = {{"SDL3.dll", "libSDL3"}, {"SDL2.dll", "libSDL2"}, {"vulkan-1.dll", "libvulkan"}};
+    for (int i = 0; i < 3; i++) {
+        HMODULE m = LoadLibraryA(libs[i][0]);
+        char path[1024] = "";
+        if (m) GetModuleFileNameA(m, path, sizeof path);
+        printf("  %s: %s\n", libs[i][0], m ? path : "not installed");
+        if (m) CHECK(strstr(path, libs[i][1]) && path[0] == '/');
+    }
     printf("darwin posix: fibers, setjmp, futexes, decommits, memory status ok\n");
     return 0;
 }
