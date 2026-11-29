@@ -101,6 +101,9 @@ typedef struct { LONG cx, cy; } SIZE;
 #define _mkdir(p) mkdir((p), 0755)
 #define _getpid getpid
 #define _countof(a) (sizeof(a) / sizeof((a)[0]))
+#if defined(__aarch64__)   /* (the spin-wait hint, as x86's PAUSE) */
+static inline void _mm_pause(void) { __asm__ __volatile__("yield"); }
+#endif
 #ifdef __APPLE__
 #include <crt_externs.h>   /* (a dylib has no `environ` of its own) */
 #define _environ (*_NSGetEnviron())
@@ -156,7 +159,11 @@ void SetLastError(DWORD e);
 #define InterlockedCompareExchangePointer InterlockedCompareExchange
 #define MemoryBarrier() __atomic_thread_fence(__ATOMIC_SEQ_CST)
 #define _ReadWriteBarrier() __atomic_signal_fence(__ATOMIC_SEQ_CST)
+#if defined(__aarch64__)
+#define YieldProcessor() _mm_pause()
+#else
 #define YieldProcessor() __builtin_ia32_pause()
+#endif
 
 /* ---- locks: SRW locks are POSIX rwlocks (zero-initialised is valid, as on Windows); condition variables a futex
    word and waiter count (8 bytes, matching Win64), so they wait with either an SRW lock or a critical section ---- */

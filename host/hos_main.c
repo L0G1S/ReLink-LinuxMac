@@ -199,6 +199,12 @@ static int reserve_guest(void) {
     void hos_commit_init(void);
     hos_commit_init();
     return VirtualAlloc((void *)A64_HOST_BASE, GUEST_SPACE, MEM_RESERVE | watch, PAGE_NOACCESS) == (void *)A64_HOST_BASE;
+#elif defined(__APPLE__)
+    /* (macOS) as Linux's anonymous window, without the memfd: host/posix/darwin_host.c */
+    void hos_commit_init(void);
+    int hos_darwin_guest_window(void *base, uint64_t size);
+    hos_commit_init();
+    return hos_darwin_guest_window((void *)A64_HOST_BASE, GUEST_SPACE);
 #else
     /* (linux) the whole window readable and writable at once, its pages made as they are first touched (no commit
        step: MAP_NORESERVE). Decommitting is madvise (host/posix/win32_posix.c VirtualFree): the pages read as zero. */
@@ -264,7 +270,7 @@ static int reserve_guest(void) {
 #endif
 }
 
-#if !defined(_WIN32) && !defined(A64_MEM_ZERO)
+#if !defined(_WIN32) && !defined(A64_MEM_ZERO) && !defined(__APPLE__)   /* (macOS: host/posix/darwin_host.c's) */
 /* the guest window's memfd for the Vulkan back end (-1: anonymous memory), and freeing guest pages so that
    they read as zero again on either kind of mapping */
 int hos_guest_memfd = -1;

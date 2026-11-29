@@ -2,7 +2,8 @@
 
     python -I scripts/linux/selftest.py [--work <dir>] [--jobs <n>] [--only vk,host,tests]
 
-    vk      the Vulkan back end, relink_vk.so, built as a player's build makes it: nx2/build.py with RX_VK_ONLY=1, no game
+    vk      the Vulkan back end, relink_vk.so (macOS: relink_vk.dylib), built as a player's build makes it: nx2/build.py with
+            RX_VK_ONLY=1, no game
     host    the host layer (host/ and host/posix) compiled with nx2/build.py's own Linux flags, then linked: every call it
             makes must have a definition on Linux. Only the game's own code is missing, which a build from the game brings
     tests   the tests of nx2/ that need neither the game nor Windows
@@ -23,6 +24,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NX2 = os.path.join(ROOT, "nx2")
 PY = [sys.executable, "-I", "-B"]
+MACOS = sys.platform == "darwin"   # (macOS: the same steps, with Mach-O's names and Apple's linker)
+VK_LIB = "relink_vk.dylib" if MACOS else "relink_vk.so"
 
 # (game-free and Linux-ready: each runs as `python -I -B nx2/<name>.py`. The others need the game's files (--romfs, an exefs),
 # a Windows fixture (windows.h, relink_game.dll) or a developer's own tools)
@@ -64,10 +67,10 @@ def step_vk(work, jobs):
                        capture_output=True, text=True, errors="replace")
     with open(os.path.join(work, "vk.log"), "w", encoding="utf-8") as f:
         f.write(r.stdout + r.stderr)
-    lib = os.path.join(out, "sa", "build", "relink_vk.so")
+    lib = os.path.join(out, "sa", "build", VK_LIB)
     if r.returncode or not os.path.isfile(lib):
         return False, "nx2/build.py stopped (exit %d):\n%s" % (r.returncode, tail(r.stdout + r.stderr))
-    return True, "relink_vk.so %d MB in %.0f s" % (os.path.getsize(lib) >> 20, time.time() - t)
+    return True, "%s %d MB in %.0f s" % (VK_LIB, os.path.getsize(lib) >> 20, time.time() - t)
 
 
 def step_host(work, jobs):
@@ -91,9 +94,10 @@ def step_host(work, jobs):
     # (nx2/build.py's Linux host sources and flags, as its main() builds them)
     srcs = sorted(os.path.join(build.HOST, f) for f in os.listdir(build.HOST)
                   if f.endswith(".c") and f not in ("pgo_rt.c", "display.c", "mf_av1.c", "rx_nowgpu.c"))
-    srcs += [os.path.join(build.POSIX, f) for f in ("win32_posix.c", "display_sdl.c", "linux_stubs.c", "prof.c")]
+    srcs += [os.path.join(build.POSIX, f) for f in ("win32_posix.c", "display_sdl.c", "linux_stubs.c",
+                                                    "darwin_host.c" if MACOS else "prof.c")]
     flags = build.target() + build.CPU + ["-I" + build.POSIX, "-D_GNU_SOURCE", "-I" + build.HOST, "-I" + rt64, "-I" + gen,
-                                          "-Wno-everything", "-O2", "-g0", "-mcx16", "-DA64_POLLING"] + build.WRITE_TRACK + \
+                                          "-Wno-everything", "-O2", "-g0"] + build.CX16 + ["-DA64_POLLING"] + build.WRITE_TRACK + \
         ["-I" + os.path.join(build.OPUS, "include")] + build.FFMPEG_LX[0]
     cc = build.toolchain.need(build.toolchain.find("clang"))
     obj_dir = os.path.join(host_work, "obj")
@@ -114,15 +118,22 @@ def step_host(work, jobs):
     if failed:
         return False, "%d of %d host sources did not compile:\n%s" % (len(failed), len(srcs), "\n".join(failed))
     exe = os.path.join(host_work, "relink-host-check")
-    r = subprocess.run([cc] + build.target() + ["-fuse-ld=lld", "-o", exe, "-Wl,--error-limit=0",
-                                                "-Wl,--export-dynamic-symbol=hos_posix_*"] + objs + build.FFMPEG_LX[1] +
-                       build.HOST_LIBS, capture_output=True, text=True, errors="replace")
+    if MACOS:   # (Apple's ld, as nx2/build.py links the game there)
+        link = [cc] + build.target() + ["-o", exe, "-Wl,-exported_symbol,_hos_posix_*"]
+    else:
+        link = [cc] + build.target() + ["-fuse-ld=lld", "-o", exe, "-Wl,--error-limit=0", "-Wl,--export-dynamic-symbol=hos_posix_*"]
+    r = subprocess.run(link + objs + build.FFMPEG_LX[1] + build.HOST_LIBS, capture_output=True, text=True, errors="replace")
     out = r.stdout + r.stderr
     with open(os.path.join(work, "host-link.log"), "w", encoding="utf-8") as f:
         f.write(out)
-    undefined = sorted({m.group(1).strip() for m in re.finditer(r"undefined symbol: (.+)", out)})
-    # (the linker's own errors other than those: clang's closing "linker command failed" is only their sum)
-    other = [l for l in out.splitlines() if "error:" in l and "undefined symbol" not in l and "linker command failed" not in l]
+    if MACOS:   # (ld: '  "_name", referenced from:'; C names with Mach-O's leading underscore, C++ ones demangled)
+        undefined = sorted({re.sub(r"^_", "", m.group(1)) for m in re.finditer(r'^\s+"(.+)", referenced from:', out, re.M)})
+        other = [l for l in out.splitlines() if l.startswith("ld: ") and "symbol(s) not found" not in l and
+                 "warning" not in l]
+    else:
+        undefined = sorted({m.group(1).strip() for m in re.finditer(r"undefined symbol: (.+)", out)})
+        # (the linker's own errors other than those: clang's closing "linker command failed" is only their sum)
+        other = [l for l in out.splitlines() if "error:" in l and "undefined symbol" not in l and "linker command failed" not in l]
     missing = [s for s in undefined if not GAME_SYMBOLS.match(s)]
     if missing or other:
         return False, "%d host sources compiled; the link found %s%s" % (
@@ -193,7 +204,8 @@ def environment():
             r = subprocess.run(["clang", "-O2", "-Wno-everything", "-fprofile-instr-use=" + prof, "-c", src, "-o",
                                 os.path.join(d, "t.o")], capture_output=True, text=True)
         profile = "readable" if r.returncode == 0 else "not readable by this clang (the game is built without it)"
-    return [("distribution", info.get("PRETTY_NAME", "?").strip('"')), ("kernel", platform.release()),
+    distro = "macOS %s (%s)" % (platform.mac_ver()[0], platform.machine()) if MACOS else info.get("PRETTY_NAME", "?").strip('"')
+    return [("distribution", distro), ("kernel", platform.release()),
             ("compiler", first_line(["clang", "--version"])), ("python", platform.python_version()),
             ("ffmpeg (libavcodec)", first_line(["pkg-config", "--modversion", "libavcodec"])), ("gpu", gpu),
             ("play profile", profile),
@@ -215,7 +227,7 @@ def main():
         print("%-20s %s" % (k + ":", v), flush=True)
     results = []
     for s in steps:
-        print("\n==> %s" % {"vk": "the Vulkan back end (relink_vk.so)", "host": "the host layer (host/, host/posix)",
+        print("\n==> %s" % {"vk": "the Vulkan back end (%s)" % VK_LIB, "host": "the host layer (host/, host/posix)",
                             "tests": "the game-free tests"}[s], flush=True)
         try:
             ok, text = {"vk": step_vk, "host": step_host, "tests": step_tests}[s](work, max(1, a.jobs))

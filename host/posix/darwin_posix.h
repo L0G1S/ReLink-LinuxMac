@@ -9,6 +9,7 @@
 #include <pthread/qos.h>
 #include <ptrauth.h>
 #include <sys/sysctl.h>
+#include "darwin_zero.h"
 
 #ifndef MAP_STACK
 #define MAP_STACK 0

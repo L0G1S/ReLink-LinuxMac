@@ -30,6 +30,21 @@ __declspec(allocate(".lprfn$Z")) __attribute__((used)) const char pgo_nam_z[1] =
 #define PGO_DATA_END pgo_dat_z
 #define PGO_NAMES_BEGIN (pgo_nam_a + sizeof pgo_nam_a)
 #define PGO_NAMES_END pgo_nam_z
+#elif defined(__APPLE__)
+/* (macOS) Apple's ld names a section's bounds section$start$<segment>$<section>; the records' counter pointers are 64-bit
+   offsets, as ELF's */
+extern char pgo_cnts_begin[] __asm("section$start$__DATA$__llvm_prf_cnts");
+extern char pgo_cnts_end[] __asm("section$end$__DATA$__llvm_prf_cnts");
+extern char pgo_data_begin[] __asm("section$start$__DATA$__llvm_prf_data");
+extern char pgo_data_end[] __asm("section$end$__DATA$__llvm_prf_data");
+extern char pgo_names_begin[] __asm("section$start$__DATA$__llvm_prf_names");
+extern char pgo_names_end[] __asm("section$end$__DATA$__llvm_prf_names");
+#define PGO_COUNTERS_BEGIN pgo_cnts_begin
+#define PGO_COUNTERS_END pgo_cnts_end
+#define PGO_DATA_BEGIN pgo_data_begin
+#define PGO_DATA_END pgo_data_end
+#define PGO_NAMES_BEGIN pgo_names_begin
+#define PGO_NAMES_END pgo_names_end
 #else
 /* ELF linkers synthesize these boundaries for the sections emitted by
    -fprofile-instr-generate.  Keep the COFF sentinels above for Windows: the

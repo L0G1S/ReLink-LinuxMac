@@ -767,10 +767,8 @@ static int discard_pages(void *p, size_t n) {
     static int looked;
     if (!looked) fn = (DiscardFn)dlsym(RTLD_DEFAULT, "hos_posix_guest_discard"), looked = 1;
     if (fn && (uintptr_t)p >= GUEST_LO && (uintptr_t)p + n <= GUEST_HI) return fn(p, n);
-#ifdef __APPLE__   /* (MADV_DONTNEED keeps the contents here. MADV_ZERO keeps the protection; read-only pages refuse it, and get
-                      fresh pages mapped over them) */
-    if (madvise(p, n, MADV_ZERO) == 0) return 0;
-    return mmap(p, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED ? -1 : 0;
+#ifdef __APPLE__   /* (MADV_DONTNEED keeps the contents here; 16 KB pages: host/posix/darwin_zero.h) */
+    return darwin_zero(p, n);
 #else
     return madvise(p, n, MADV_DONTNEED);
 #endif
@@ -778,7 +776,8 @@ static int discard_pages(void *p, size_t n) {
 void *VirtualAlloc(void *addr, SIZE_T size, DWORD type, DWORD protect) {
     const uintptr_t page = PAGE_BYTES;
     if (type & MEM_RESET) {   /* (the contents are not wanted any more: they read as zero after this) */
-        const uintptr_t lo = ((uintptr_t)addr + page - 1) & ~(page - 1), hi = ((uintptr_t)addr + size) & ~(page - 1);
+        /* (in Windows' 4 KB pages, whatever the system's are: discard_pages clears a part of a larger one) */
+        const uintptr_t lo = ((uintptr_t)addr + 4095) & ~(uintptr_t)4095, hi = ((uintptr_t)addr + size) & ~(uintptr_t)4095;
         if (hi > lo) discard_pages((void *)lo, hi - lo);
         return addr;
     }
@@ -804,14 +803,8 @@ void *VirtualAlloc(void *addr, SIZE_T size, DWORD type, DWORD protect) {
 }
 BOOL VirtualFree(void *addr, SIZE_T size, DWORD type) {
     if (type & MEM_DECOMMIT) {   /* (kept mapped: decommitted memory reads as zero when touched again) */
-#ifdef __APPLE__
-        /* (only whole 16 KB pages inside the range: rounding outwards would zero the neighbours' bytes) */
-        const uintptr_t page = PAGE_BYTES;
-        const uintptr_t lo = ((uintptr_t)addr + page - 1) & ~(page - 1), hi = ((uintptr_t)addr + size) & ~(page - 1);
-        if (hi <= lo) return TRUE;
-#else
+        /* (in Windows' 4 KB pages, whatever the system's are: discard_pages clears a part of a larger one) */
         const uintptr_t lo = (uintptr_t)addr & ~(uintptr_t)4095, hi = ((uintptr_t)addr + size + 4095) & ~(uintptr_t)4095;
-#endif
         return discard_pages((void *)lo, hi - lo) == 0 ? TRUE : fail_errno();
     }
     if (type & MEM_RELEASE) {

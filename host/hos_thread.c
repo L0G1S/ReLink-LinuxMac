@@ -12,7 +12,9 @@
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION   /* (older Windows SDKs lack it: Windows 10 1803 and later take it) */
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
+#if !defined(__aarch64__)   /* (arm64: _mm_pause is host/posix/windows.h's) */
 #include <emmintrin.h>
+#endif
 #ifdef __EMSCRIPTEN__
 #include <sched.h>
 #include <stdatomic.h>
@@ -488,6 +490,18 @@ void hos_fpcr_sync(Ctx *c) {
     const unsigned want = ((uint32_t)c->fpcr & (1u << 24)) ? 0x8040u : 0u;
     const unsigned now = _mm_getcsr();
     if ((now & 0x8040u) != want) _mm_setcsr((now & ~0x8040u) | want);
+#elif defined(__aarch64__)
+    /* (arm64: the host's FPCR.FZ is the guest's own bit; the other bits as they are) */
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("HOS_FPCR_SYNC");
+        on = !(e && e[0] == '0');
+    }
+    if (!on) return;
+    uint64_t now;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(now));
+    const uint64_t want = (now & ~(1ull << 24)) | ((uint64_t)c->fpcr & (1ull << 24));
+    if (want != now) __asm__ volatile("msr fpcr, %0" : : "r"(want));
 #else
     (void)c;
 #endif
@@ -1491,7 +1505,7 @@ static void vc_acquire(HosThread *t) {
             spun = 1;
             ReleaseSRWLockExclusive(&vc_lock);
             const int64_t until = hos_now_ns() + spin_ns;
-            while (!__atomic_load_n(&t->vc_held, __ATOMIC_RELAXED) && hos_now_ns() < until) __builtin_ia32_pause();
+            while (!__atomic_load_n(&t->vc_held, __ATOMIC_RELAXED) && hos_now_ns() < until) _mm_pause();
             AcquireSRWLockExclusive(&vc_lock);
             if (t->vc_held) break;   /* granted by a release, while spinning */
             if ((c = vc_free_for(t)) >= 0) {
