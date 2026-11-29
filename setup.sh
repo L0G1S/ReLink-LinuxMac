@@ -7,7 +7,7 @@
 #
 # Nothing of the game is downloaded: the game is built from your own .nup (or its exefs and romfs folders).
 #
-# (macOS, Apple Silicon: the same steps with Homebrew's packages; in progress, the game-free self-test works there)
+# (macOS, Apple Silicon: the same steps with Homebrew's packages)
 
 # (macOS) its own bash is 3.2 and this script is bash 4's (mapfile, empty arrays under set -u): Homebrew's bash runs it
 # (--print-deps needs none of it, and runs on 3.2)
@@ -450,6 +450,7 @@ choose_game() {
         for d in "$(xdg-user-dir DOWNLOAD 2>/dev/null || true)" "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents" "$HOME/Games"; do
             [ -n "$d" ] && [ -d "$d" ] && dirs+=("$d")
         done
+        [ "$FAMILY" != macos ] || dirs+=("$REPO")   # (macOS: a .nup put in the checkout too, as one was here)
         if [ ${#dirs[@]} -gt 0 ]; then
             mapfile -t found < <(find "${dirs[@]}" -maxdepth 3 -type f -iname '*.nup' 2>/dev/null | sort -u)
         fi
@@ -557,6 +558,17 @@ MENU_NOTE=""
 
 finished() {
     step "${G}Done${N}"
+    if [ "$FAMILY" = macos ]; then   # (no menu entry; built on this Mac, so Gatekeeper has nothing to ask)
+        cat <<EOF
+  Play:      "$OUT/relink"   (from Terminal; built on this Mac, so macOS starts it without a Gatekeeper question)
+  The first start prepares the shaders once, with a progress screen: a while on an 8 GB Mac, quicker on a larger one.
+  In the game: F1 opens the menu (settings; fn+F1 on most Mac keyboards), F12 a screenshot.
+  Its log:   in the Terminal it was started from   (attach it to a bug report, with $OUT/relink_build.log)
+  Rebuild after a git pull: ./setup.sh --update
+EOF
+        [ "$WARNINGS" = 0 ] || echo "  ${Y}$WARNINGS warning(s) above.${N}"
+        return 0
+    fi
     cat <<EOF
   Play:      "$OUT/relink"$MENU_NOTE
   The first start prepares the shaders once (about 16 minutes), with a progress screen.
@@ -598,7 +610,6 @@ if [ "$UPDATE" = 1 ]; then
     exit 0
 fi
 
-[ "$FAMILY" != macos ] || warn "macOS: the game's own build is not finished yet (the game-free self-test is: --selftest)"
 choose_game
 choose_out
 choose_language
