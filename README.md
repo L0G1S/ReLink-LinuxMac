@@ -218,8 +218,8 @@ podman run --rm -v "$PWD:/src:ro" docker.io/library/ubuntu:24.04 bash -c 'mkdir 
 |---|---|---|---|---|
 | 0. Setup | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ | ✅ macOS 27.2 |
 | 1. Game-free build | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ | ✅ macOS 27.2 |
-| 2. Full build | ⚠️ Ubuntu 24.04 ᶜᵖ | ⚠️ Nobara 44 ᵖ | ✅ Arch ᶜ | 🟡 macOS 27.2 |
-| 3. First start | ⬜ | ✅ Nobara 44 | ⬜ | ⬜ |
+| 2. Full build | ⚠️ Ubuntu 24.04 ᶜᵖ | ⚠️ Nobara 44 ᵖ | ✅ Arch ᶜ | ✅ macOS 27.2 |
+| 3. First start | ⬜ | ✅ Nobara 44 | ⬜ | 🟡 macOS 27.2 |
 | 4. Play | ⬜ | 🟡 Nobara 44 | ⬜ | ⬜ |
 | 5. Extras | ⬜ | ⬜ | ⬜ | ⬜ |
 | 6. Automation | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -243,9 +243,21 @@ same laptop under `nice`: Ubuntu in 26 min 37 s (21 min 54 s compiling, without 
 (19 min 35 s compiling, with it), no file failing on either. A container has no GPU, so their phase 3 waits for a real
 install.
 
-**macOS so far:** `./setup.sh --selftest` passes (`relink_vk.dylib`, the host layer linked, the game-free tests).
-`scripts/linux/vk_probe.py` (on the `macos` branch) opened a window, presented through KosmicKrisp at 60 Hz and imported
-the game's memory for the GPU directly; it passes on Nobara too. The game's own build is running there now.
+**macOS so far:**
+
+- **Phases 0 and 1:** `./setup.sh --selftest` passes (`relink_vk.dylib`, the host layer linked, the game-free tests).
+  `scripts/linux/vk_probe.py` (on the `macos` branch) opened a window, presented through KosmicKrisp at 60 Hz and
+  imported the game's memory for the GPU directly; it passes on Nobara too.
+- **Phase 2:** the whole game built from the `.nup` in 34 min 28 s (31 min 15 s compiling, about 1.5 compilers at a
+  time under the memory gate on 8 GB, with the play profile), no file failing; then `./setup.sh --update` built it
+  again through `setup.sh` in 24 min 13 s. `relink` is a 347 MB arm64 executable linking only macOS's libraries and
+  Homebrew's FFmpeg.
+- **Phase 3, in progress:** the game boots and the renderer starts on KosmicKrisp (no fault, about 2 GB of memory), but
+  two things stop it. The start-up shader preparation is far too slow: KosmicKrisp has Apple's Metal compiler build
+  each pipeline from source, about a minute each for the large compute programs the no-mesh-shader fallback makes,
+  so 38,809 programs would take many hours (once: Metal keeps them on disk). And the window stays black during it.
+  Next: a start that builds pipelines at first use, to reach the title screen, then the black screen, then a faster
+  preparation for macOS.
 
 Phases 2 to 4 on Nobara 44, in a KDE Plasma (Wayland) session:
 
@@ -294,7 +306,9 @@ Fixed in this fork so far:
 Open an issue on this fork with the phase, your distribution and version, your GPU and its driver, and the log of
 that phase: `.relink/selftest/selftest-report.txt` (phases 0 and 1: it lists the distribution, compiler and GPU),
 `~/Games/ReLink/relink_build.log` (phase 2) or `~/Games/ReLink/relink_log.txt` (phases 3 to 5). A pass is worth
-reporting too: it fills a cell of the tracker.
+reporting too: it fills a cell of the tracker. The game writes `relink_log.txt` when it is started from its icon or menu
+entry; started from a terminal, it logs to the terminal instead, so start it as
+`~/Games/ReLink/relink 2> ~/Games/ReLink/relink_log.txt` to keep the file.
 
 ## macOS
 
