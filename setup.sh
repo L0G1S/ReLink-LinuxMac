@@ -6,6 +6,32 @@
 #   ./setup.sh --help          the options (the README's "Linux" section has the testing phases they belong to)
 #
 # Nothing of the game is downloaded: the game is built from your own .nup (or its exefs and romfs folders).
+#
+# (macOS, Apple Silicon: the same steps with Homebrew's packages; in progress, the game-free self-test works there)
+
+# (macOS) its own bash is 3.2 and this script is bash 4's (mapfile, empty arrays under set -u): Homebrew's bash runs it
+# (--print-deps needs none of it, and runs on 3.2)
+if [ "$(uname -s)" = Darwin ] && [ "${BASH_VERSINFO[0]}" -lt 4 ] && [[ " $* " != *" --print-deps "* ]]; then
+    BREW_BIN="$(command -v brew || true)"
+    for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -n "$BREW_BIN" ] || { [ -x "$b" ] && BREW_BIN="$b"; }; done
+    if [ -z "$BREW_BIN" ]; then
+        echo "setup.sh needs Homebrew on macOS (https://brew.sh). Install it with the command on that page, then run ./setup.sh again." >&2
+        exit 1
+    fi
+    NEW_BASH="$("$BREW_BIN" --prefix)/bin/bash"
+    if [ ! -x "$NEW_BASH" ]; then
+        case " $* " in *" --skip-deps "*) echo "macOS's bash is 3.2, older than setup.sh needs: brew install bash, then run it again" >&2; exit 1 ;; esac
+        echo "macOS's own bash is 3.2, older than setup.sh needs: it runs on Homebrew's (brew install bash)."
+        case " $* " in
+            *" -y "*|*" --yes "*) ;;
+            *) [ -t 0 ] || { echo "run ./setup.sh -y to install it without a question, or brew install bash" >&2; exit 1; }
+               read -r -p "Install Homebrew's bash now? (y/n) [y]: " answer || answer=n
+               case "${answer:-y}" in [Yy]*) ;; *) exit 1 ;; esac ;;
+        esac
+        "$BREW_BIN" install bash || { echo "brew install bash failed (above)" >&2; exit 1; }
+    fi
+    exec "$NEW_BASH" "$0" "$@"
+fi
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -89,7 +115,11 @@ yes_no() {   # yes_no <question> <y|n>
 
 # ---- the distribution ----
 FAMILY="" PRETTY="" ID="" ID_LIKE=""
-if [ -r /etc/os-release ]; then . /etc/os-release; fi
+PYTHON=python3   # (the Python the environment is made with)
+if [ "$(uname -s)" = Darwin ]; then   # (macOS: Homebrew is its package manager, before any os-release)
+    FAMILY=macos
+    PRETTY_NAME="macOS $(sw_vers -productVersion) ($(uname -m))"
+elif [ -r /etc/os-release ]; then . /etc/os-release; fi
 PRETTY="${PRETTY_NAME:-${ID:-unknown}}"
 for id in $ID $ID_LIKE; do
     case "$id" in
@@ -109,11 +139,38 @@ FEDORA_PKGS=(clang lld gcc-c++ libstdc++-static glibc-devel pkgconf-pkg-config p
              'libSDL2-2.0.so.0()(64bit)' 'libvulkan.so.1()(64bit)' vulkan-tools)
 ARCH_PKGS=(clang lld gcc pkgconf python git ca-certificates ffmpeg sdl2 vulkan-icd-loader vulkan-tools)
 
+# (macOS, Homebrew: bash 4 or newer for this script; LLVM's clang (keg-only, put first on PATH for the build: Apple's clang cannot read the release's play
+# profile; Apple's ld links), FFmpeg, SDL 3 with sdl2-compat, pkg-config. Python 3.13 when python3 is not 3.10-3.13. The Vulkan
+# loader and the KosmicKrisp driver when neither is installed yet (LunarG's SDK brings both into /usr/local): Homebrew's
+# vulkan-loader and mesa (KosmicKrisp, with MoltenVK), and vulkan-tools for the GPU check)
+MACOS_PKGS=(bash llvm pkgconf ffmpeg sdl3 sdl2-compat)   # (bash: setup.sh's own, macOS's being 3.2)
+MACOS_VULKAN_PKGS=(vulkan-loader mesa vulkan-tools)
+
+brew_prefix() { brew --prefix 2>/dev/null || { [ -d /opt/homebrew ] && echo /opt/homebrew; } || echo /usr/local; }
+py_fits() { "$1" -I -c 'import sys; sys.exit(not ((3, 10) <= sys.version_info[:2] <= (3, 13)))' 2>/dev/null; }
+macos_python() {   # (python3 when it is 3.10-3.13, which the build's modules have wheels for; else Homebrew's 3.13)
+    if command -v python3 >/dev/null && py_fits python3; then echo python3; else echo "$(brew_prefix)/opt/python@3.13/bin/python3.13"; fi
+}
+vulkan_dirs() { printf '%s\n' /usr/local/share/vulkan/icd.d /usr/local/etc/vulkan/icd.d "$(brew_prefix)/share/vulkan/icd.d" \
+    "$(brew_prefix)/etc/vulkan/icd.d" "$HOME/.local/share/vulkan/icd.d"; }
+vulkan_loader() { local d; for d in /usr/local/lib "$(brew_prefix)/lib"; do [ -e "$d/libvulkan.1.dylib" ] && { echo "$d/libvulkan.1.dylib"; return 0; }; done; return 1; }
+kosmickrisp_icd() {   # (the driver's manifest, LunarG's or Mesa's)
+    local d f
+    while read -r d; do
+        for f in "$d"/*.json; do [ -f "$f" ] && grep -qi kosmickrisp "$f" && { echo "$f"; return 0; }; done
+    done < <(vulkan_dirs)
+    return 1
+}
+
 packages() {
     case "$FAMILY" in
         debian) printf '%s\n' "${DEBIAN_PKGS[@]}" ;;
         fedora) printf '%s\n' "${FEDORA_PKGS[@]}" ;;
         arch) printf '%s\n' "${ARCH_PKGS[@]}" ;;
+        macos)
+            printf '%s\n' "${MACOS_PKGS[@]}"
+            [ "$(macos_python)" = python3 ] || echo python@3.13
+            { vulkan_loader >/dev/null && kosmickrisp_icd >/dev/null; } || printf '%s\n' "${MACOS_VULKAN_PKGS[@]}" ;;
     esac
 }
 
@@ -137,6 +194,7 @@ missing_packages() {   # (the ones not installed yet: nothing asked of sudo when
         debian) for p in "$@"; do [[ "$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null)" == *"install ok installed"* ]] || echo "$p"; done ;;
         fedora) for p in "$@"; do rpm -q --whatprovides "$p" >/dev/null 2>&1 || echo "$p"; done ;;
         arch) pacman -T "$@" 2>/dev/null || true ;;   # (prints what no installed package provides)
+        macos) for p in "$@"; do brew list --formula --versions "$p" >/dev/null 2>&1 || echo "$p"; done ;;
     esac
 }
 
@@ -152,6 +210,13 @@ install_deps() {
     fi
     echo "  to install: ${need[*]}"
     case "$FAMILY" in
+        macos)   # (Homebrew, as your own user: it refuses root, and asks for nothing)
+            command -v brew >/dev/null || die "Homebrew is not installed (https://brew.sh): install it, then run ./setup.sh again"
+            if [ "$ASSUME_YES" = 0 ]; then   # (asked, as apt and dnf ask; with no terminal to ask on, -y says yes)
+                interactive || die "not installed (no terminal to ask on: ./setup.sh -y installs them): ${need[*]}"
+                yes_no "  Install them with Homebrew?" y || die "not installed: ${need[*]}"
+            fi
+            brew install "${need[@]}" || die "brew did not install them (above)" ;;
         debian)
             [ "$ASSUME_YES" = 0 ] || yes="-y"
             as_root apt-get update || die "apt-get update failed (above)"
@@ -173,11 +238,11 @@ install_deps() {
 # ---- Python ----
 setup_venv() {
     step "Python environment ($VENV)"
-    command -v python3 >/dev/null || die "python3 is not installed (./setup.sh --print-deps lists what is needed)"
-    python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 10))' || die "Python 3.10 or newer is needed (this is $(python3 --version))"
+    command -v "$PYTHON" >/dev/null || die "$PYTHON is not installed (./setup.sh --print-deps lists what is needed)"
+    "$PYTHON" -I -c 'import sys; sys.exit(sys.version_info < (3, 10))' || die "Python 3.10 or newer is needed (this is $("$PYTHON" --version))"
     if [ ! -x "$VENV/bin/python" ] || ! "$VENV/bin/python" -I -c 'import sys' 2>/dev/null; then
         rm -rf "$VENV"
-        python3 -m venv "$VENV" || die "python3 -m venv failed: install your distribution's venv package (python3-venv on Debian and Ubuntu)"
+        "$PYTHON" -m venv "$VENV" || die "python3 -m venv failed: install your distribution's venv package (python3-venv on Debian and Ubuntu)"
     fi
     "$VENV/bin/python" -m pip install --disable-pip-version-check -q -r "$REPO/scripts/linux/requirements.txt" ||
         die "pip could not install the build's modules (scripts/linux/requirements.txt)"
@@ -275,6 +340,92 @@ check_pc() {
         else warn "GPU: $gpus: the game draws through its slower fallback for GPUs without mesh shaders (experimental)"; fi
     else warn "vulkaninfo is not installed: the GPU was not checked"; fi
     [ "$fatal" = 0 ] || die "this PC is missing what the build needs (above). ./setup.sh installs it unless --skip-deps is given; ./setup.sh --print-deps lists it."
+}
+
+# ---- this Mac ----
+# (the toolchain the build takes on macOS: Homebrew's LLVM first on PATH, the SDK xcrun names in SDKROOT. nx2/build.py compiles
+# against that SDK and its libc++ headers; SDKROOT also gives it to what the build compiles for itself, liba64emit)
+MACOS_MIN_SDK="14.4"   # (nx2/build.py's MACOS_MIN: os_sync_wait_on_address)
+version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$2" ]; }
+macos_env() {
+    local llvm sdk
+    llvm="$(brew --prefix llvm 2>/dev/null || true)"
+    [ -x "$llvm/bin/clang" ] && export PATH="$llvm/bin:$PATH"
+    sdk="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+    [ -n "$sdk" ] && export SDKROOT="$sdk"
+    PYTHON="$(macos_python)"
+}
+
+check_mac() {
+    step "Checking this Mac"
+    local fatal=0 t sdk sdkv os mem loader icd
+    [ "$(uname -m)" = arm64 ] || die "ReLink on macOS builds for Apple Silicon Macs (this is $(uname -m))."
+    ok "CPU: $(sysctl -n machdep.cpu.brand_string) ($(sysctl -n hw.ncpu) cores)"
+    os="$(sw_vers -productVersion)"
+    version_ge "$os" 14.4 || die "macOS $os: ReLink needs macOS 14.4 or newer (System Settings > General > Software Update)"
+    mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+    if [ "$mem" -ge 16 ]; then ok "memory: $mem GB"; else warn "memory: $mem GB, 16 GB is recommended (a slow build: --jobs 2 if it runs out)"; fi
+
+    # (the SDK: Xcode's or the Command Line Tools'. Homebrew's clang otherwise takes the one it was built with, whose libc++ is not
+    # this Mac's; an SDK older than 14.4 has no os_sync_wait_on_address)
+    if ! sdk="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null)" || [ ! -d "$sdk" ]; then
+        warn "no macOS SDK: install the Command Line Tools (xcode-select --install) or Xcode, then run ./setup.sh again"; fatal=1
+    else
+        sdkv="$(xcrun --sdk macosx --show-sdk-version 2>/dev/null || echo 0)"
+        if ! version_ge "$sdkv" "$MACOS_MIN_SDK"; then
+            warn "the macOS SDK is $sdkv ($sdk): $MACOS_MIN_SDK or newer is needed"
+            if [ "$(xcode-select -p 2>/dev/null)" = /Library/Developer/CommandLineTools ]; then
+                warn "  fix: update the Command Line Tools (System Settings > General > Software Update), or install Xcode"
+            else
+                warn "  fix: update Xcode from the App Store, or choose a newer one with sudo xcode-select -s <Xcode.app>"
+            fi
+            fatal=1
+        elif [ ! -d "$sdk/usr/include/c++/v1" ]; then
+            warn "the macOS SDK at $sdk has no libc++ headers: reinstall the Command Line Tools (xcode-select --install)"; fatal=1
+        else
+            ok "SDK: macOS $sdkv ($([ "$(xcode-select -p 2>/dev/null)" = /Library/Developer/CommandLineTools ] && echo "Command Line Tools" || echo Xcode))"
+        fi
+    fi
+
+    t="$(mktemp -d "${TMPDIR:-/tmp}/relink-check.XXXXXX")"
+    printf '#include <stdio.h>\n#include <os/os_sync_wait_on_address.h>\nint main(void) { return 0; }\n' > "$t/t.c"
+    printf '%s\n' '#include <algorithm>' '#include <format>' '#include <string>' '#include <unordered_map>' '#include <vector>' \
+        'std::string f(int v) { std::vector<int> x{v, 1}; std::ranges::sort(x); std::unordered_map<int, int> m{{v, 1}}; return std::format("{}", x[0] + m[v]); }' > "$t/t.cpp"
+    local mac=(-isysroot "${SDKROOT:-}" -mmacosx-version-min="$MACOS_MIN_SDK")
+    if [ "$fatal" = 1 ]; then :
+    elif [[ "$(command -v clang)" != "$(brew --prefix llvm 2>/dev/null)/bin/clang" ]]; then
+        warn "Homebrew's clang is not the one on PATH ($(command -v clang || echo none)): brew install llvm"; fatal=1
+    elif ! clang "${mac[@]}" "$t/t.c" -o "$t/t" 2> "$t/c.err"; then
+        warn "clang could not build a test program: $(grep -m1 error "$t/c.err" || head -1 "$t/c.err")"; fatal=1
+    elif ! clang++ "${mac[@]}" -stdlib++-isystem "$SDKROOT/usr/include/c++/v1" -std=c++20 -dynamiclib "$t/t.cpp" -o "$t/t.dylib" 2> "$t/cpp.err"; then
+        warn "clang++ could not build the renderer's kind of library (C++20 on the system's libc++): $(grep -m1 error "$t/cpp.err" || head -1 "$t/cpp.err")"; fatal=1
+    else
+        ok "compiler: $(clang --version | head -1), Apple's ld, C++20 on the system's libc++"
+        if [ -f "$REPO/work/relink_pieces.prof" ]; then
+            printf 'int f(int x) { return x + 1; }\n' > "$t/p.c"
+            if clang "${mac[@]}" -O2 -Wno-everything -fprofile-instr-use="$REPO/work/relink_pieces.prof" -c "$t/p.c" -o "$t/p.o" 2>/dev/null
+            then ok "the play profile: this clang reads it"
+            else warn "the play profile: this clang is older than the LLVM that made it, so the game is built without it (it plays, a little slower)"; fi
+        fi
+    fi
+    rm -rf "$t"
+    if pkg-config --exists libavcodec libavutil libswscale libswresample 2>/dev/null; then
+        ok "FFmpeg $(pkg-config --modversion libavcodec) (libavcodec) development files"
+    else warn "FFmpeg's development files were not found by pkg-config (brew install ffmpeg pkgconf)"; fatal=1; fi
+    if [ -e "$(brew_prefix)/lib/libSDL3.0.dylib" ] || [ -e "$(brew_prefix)/lib/libSDL2-2.0.0.dylib" ]; then ok "SDL (window, sound, controllers)"
+    else warn "SDL is not installed (brew install sdl3 sdl2-compat): the game opens its window with it"; fatal=1; fi
+    if loader="$(vulkan_loader)"; then ok "the Vulkan loader: $loader"
+    else warn "the Vulkan loader is not installed (brew install vulkan-loader, or LunarG's Vulkan SDK)"; fatal=1; fi
+    if icd="$(kosmickrisp_icd)"; then ok "the KosmicKrisp Vulkan driver: $icd"
+    elif version_ge "$os" 26; then warn "no KosmicKrisp Vulkan driver (brew install mesa, or LunarG's Vulkan SDK): the game starts on none"
+    else warn "macOS $os: KosmicKrisp needs macOS 26 (Metal 4), and the game does not run on MoltenVK yet"; fi
+    if command -v vulkaninfo >/dev/null; then
+        local gpus
+        gpus="$(vulkaninfo --summary 2>/dev/null | awk -F'= ' '/deviceName/ {n = $2} /driverName/ {print n " (" $2 ")"}' | paste -sd ';' - | sed 's/;/; /g' || true)"
+        if [ -n "$gpus" ]; then ok "GPU: $gpus: the game draws through its fallback for GPUs without mesh shaders (experimental)"
+        else warn "no Vulkan GPU answered vulkaninfo"; fi
+    else warn "vulkaninfo is not installed: the GPU was not checked"; fi
+    [ "$fatal" = 0 ] || die "this Mac is missing what the build needs (above). ./setup.sh installs it unless --skip-deps is given; ./setup.sh --print-deps lists it."
 }
 
 # ---- your copy of the game ----
@@ -375,6 +526,10 @@ save_config() {
 }
 
 desktop_entry() {
+    if [ "$FAMILY" = macos ]; then   # (no applications menu entry on macOS yet)
+        [ "${DESKTOP:-0}" = 0 ] || warn "--desktop: no menu entry on macOS yet"
+        return 0
+    fi
     local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications" file
     file="$apps/project-relink.desktop"
     if [ -z "$DESKTOP" ]; then
@@ -413,13 +568,15 @@ EOF
 }
 
 # ---- the run ----
-echo "${B}ReLink-LinuxMac${N} (Project ReLink for Linux): $PRETTY${FAMILY:+ ($FAMILY family)}"
+if [ "$FAMILY" = macos ]; then echo "${B}ReLink-LinuxMac${N} (Project ReLink for macOS): $PRETTY"
+else echo "${B}ReLink-LinuxMac${N} (Project ReLink for Linux): $PRETTY${FAMILY:+ ($FAMILY family)}"; fi
 [ "$(id -u)" != 0 ] || [ "$SKIP_DEPS" = 1 ] || [ -f /.dockerenv ] || [ -f /run/.containerenv ] ||
     echo "  ${Y}Running as root: the game folder and .relink will belong to root. Run as your own user (it asks for sudo itself).${N}"
 [ "$SKIP_DEPS" = 1 ] || install_deps
+[ "$FAMILY" != macos ] || macos_env
 setup_venv
 fetch_parts
-check_pc
+if [ "$FAMILY" = macos ]; then check_mac; else check_pc; fi
 
 if [ "$SELFTEST" = 1 ]; then
     step "Self-test: what can be built and checked without the game (phase 1)"
@@ -441,6 +598,7 @@ if [ "$UPDATE" = 1 ]; then
     exit 0
 fi
 
+[ "$FAMILY" != macos ] || warn "macOS: the game's own build is not finished yet (the game-free self-test is: --selftest)"
 choose_game
 choose_out
 choose_language
