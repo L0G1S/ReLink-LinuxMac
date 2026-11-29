@@ -59,10 +59,20 @@ PGO = os.environ.get("RX_PGO", "")
 # against that root (the AppImage's: glibc 2.35, so the game runs on older systems than the one that built it).
 # RELINK_VK_PREBUILT=<relink_vk.so>: the Vulkan back end as built already (the AppImage's), not compiled here.
 LINUX = not toolchain.windows()   # (relink: RX_TARGET=windows on Linux builds the Windows game, with llvm-mingw)
+# (macOS) takes the LINUX paths (POSIX host, SDL2, system FFmpeg); where Mach-O or arm64 differ, MACOS says so
+MACOS = LINUX and sys.platform == "darwin"
+# (macOS) the SDK compiled and linked against: SDKROOT, else the active one (Xcode's or the Command Line Tools'). Homebrew's clang
+# otherwise takes the SDK it was built with and its own libc++ headers, which name functions the system's libc++ lacks
+MACOS_SDK = (os.environ.get("SDKROOT") or subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture_output=True,
+                                                         text=True).stdout.strip()) if MACOS else ""
+# (macOS) the oldest macOS the build runs on: 14.4, the first with os_sync_wait_on_address (host/posix/darwin_posix.h)
+MACOS_MIN = os.environ.get("RELINK_MACOS_MIN", "14.4")
+# (macOS) C++ against the system's libc++ (the SDK's headers): nothing of the toolchain's runtime goes beside the game
+CXX_STD = ["-stdlib++-isystem", os.path.join(MACOS_SDK, "usr", "include", "c++", "v1")] if MACOS else []
 POSIX = os.path.join(kit.HERE, "..", "host", "posix")
 SYSROOT = os.environ.get("RELINK_SYSROOT", "")
 EXE = "relink" if LINUX else "relink-game.exe"
-VK_LIB = "relink_vk.so" if LINUX else "relink_vk.dll"
+VK_LIB = ("relink_vk.dylib" if MACOS else "relink_vk.so") if LINUX else "relink_vk.dll"
 
 
 def link_failed(what, r, t, limit=60):
@@ -125,8 +135,27 @@ def check_vk_symbols(so):
     print("  namespace scope, not inside an anonymous namespace")
     return False
 
+def macho_weak_refs(objs):
+    """(macOS) ld's -U for each weak reference the objects leave undefined (a host function the executable may supply,
+    __attribute__((weak))): Mach-O asks every symbol to be found at the link otherwise. Any other undefined symbol stays
+    the link's error, which is what check_vk_symbols looks for on Linux"""
+    nm = shutil.which("nm") or "nm"
+    weak, defined = set(), set()
+    for i in range(0, len(objs), 200):
+        out = subprocess.run([nm, "-m"] + objs[i:i + 200], capture_output=True, text=True, errors="replace").stdout
+        for line in out.splitlines():
+            name = line.rsplit(" ", 1)[-1]
+            if "(undefined) weak external" in line:
+                weak.add(name)
+            elif "(undefined)" not in line and " external " in line:
+                defined.add(name)
+    return ["-Wl,-U," + n for n in sorted(weak - defined)]
+
+
 def target():
-    """toolchain.native_target(), with the sysroot on Linux"""
+    """toolchain.native_target(), with the sysroot on Linux; the SDK and the oldest macOS on macOS"""
+    if MACOS:
+        return ["-isysroot", MACOS_SDK, "-mmacosx-version-min=" + MACOS_MIN]
     return toolchain.native_target() + (["--sysroot=" + SYSROOT] if LINUX and SYSROOT else [])
 
 
@@ -167,6 +196,11 @@ def HOT_ORDER():
     p = os.path.join(kit.WORK, "hot_order.txt")
     if not os.path.exists(p) or os.environ.get("RX_NO_ORDER"):
         return []
+    if MACOS:   # (ld's order file names symbols as Mach-O does: with the leading underscore)
+        mp = os.path.join(kit.WORK, "hot_order.macho.txt")
+        with open(p) as src, open(mp, "w") as dst:
+            dst.writelines("_" + l.strip() + "\n" for l in src if l.strip() and not l.startswith("#"))
+        return ["-Wl,-order_file," + mp]
     if LINUX:
         return ["-Wl,--symbol-ordering-file=" + p, "-Wl,--no-warn-symbol-ordering"]
     return [toolchain.link_opt("/order:@" + p.replace("\\", "/")), toolchain.link_opt("/ignore:4037")]
@@ -564,16 +598,19 @@ WRITE_TRACK = [] if os.environ.get("RX_SOFT_WRITE_WATCH") == "0" else ["-DA64_WR
 # 0xc000001d. The game is built on the PC it runs on: a CPU without x86-64-v3's features gets x86-64-v2, or x86-64)
 from host_cpu import host_march   # (make_game.py asks it too: the AppImage's renderer)
 
-MARCH = os.environ.get("RX_MARCH") or host_march()
-if MARCH != "x86-64-v3":
+# (macOS) Apple Silicon: the oldest of its CPUs, so one build runs on all of them; RX_MARCH names another -mcpu
+MARCH = os.environ.get("RX_MARCH") or ("apple-m1" if MACOS else host_march())
+if MARCH != "x86-64-v3" and not MACOS:
     print("build: this CPU has no AVX2: the game is built for %s (a little slower)" % MARCH, flush=True)
-CPU = ["-march=" + MARCH, "-ffp-contract=off"]
+CPU = [("-mcpu=" if MACOS else "-march=") + MARCH, "-ffp-contract=off"]
+# (16-byte atomics: an x86-64 option; arm64 has them without one)
+CX16 = [] if MACOS else ["-mcx16"]
 
 
 def flags(gen, rt64, opt, polls):
     return target() + CPU + [
         "-I" + rt64, "-I" + gen, "-I" + os.path.join(kit.KIT, "rt"), "-I" + NX2_RT, "-Wno-everything",
-        "-fno-strict-aliasing", "-mcx16", "-" + opt, "-g0", "-mllvm", "-rotation-max-header-size=0",
+        "-fno-strict-aliasing"] + CX16 + ["-" + opt, "-g0", "-mllvm", "-rotation-max-header-size=0",
         "-ffunction-sections", "-mllvm", "-capture-tracking-max-uses-to-explore=5000"] + \
         (["-DA64_POLLING"] if polls else []) + WRITE_TRACK
 
@@ -972,7 +1009,7 @@ def main():
     jobs = longest_first(jobs)
     # the runtime: ordinary C at -O2, with its own headers (any host/*.h change rebuilds all of it)
     host_fl = target() + CPU + (["-I" + POSIX, "-D_GNU_SOURCE"] if LINUX else []) + \
-        ["-I" + HOST, "-I" + rt64, "-I" + gen, "-Wno-everything", "-O2", "-g0", "-mcx16", "-DA64_POLLING"] + WRITE_TRACK
+        ["-I" + HOST, "-I" + rt64, "-I" + gen, "-Wno-everything", "-O2", "-g0"] + CX16 + ["-DA64_POLLING"] + WRITE_TRACK
     host_deps = deps + b"".join(open(os.path.join(HOST, f), "rb").read() for f in sorted(os.listdir(HOST))
                                 if f.endswith(".h"))
     if LINUX:
@@ -1034,7 +1071,7 @@ def main():
             "-include", "algorithm", "-include", "cstdio", "-include", "cstdlib", "-include", "cstring", "-include", "functional",
             "-include", "string", "-include", "vector",
             # (relink, RX_VK_DEBUGINFO=1: CodeView line tables and a PDB for the back end, for line-level profiles; same code)
-            "-std=c++20", "-O2", "-gcodeview" if os.environ.get("RX_VK_DEBUGINFO") == "1" else "-g0", "-DNDEBUG", "-Wno-everything", "-DVK_NO_PROTOTYPES", "-DMKWVK_BUILDING",
+            *CXX_STD, "-std=c++20", "-O2", "-gcodeview" if os.environ.get("RX_VK_DEBUGINFO") == "1" else "-g0", "-DNDEBUG", "-Wno-everything", "-DVK_NO_PROTOTYPES", "-DMKWVK_BUILDING",
             *(["-DRELINK_RELEASE"] if os.environ.get("RX_RELEASE") == "1" else []),   # (the shaders precompiled before the game)
             # (Eden's recompiler before suyu's root: suyu has its own shader_recompiler/ headers, and a Shader::Info
             # of the other layout in some objects is what crashed the descriptor walk. MKWVK_INCLUDES changes the
@@ -1192,7 +1229,20 @@ def main():
         lib = os.path.join(out, "relink_game.lib")
         subprocess.run([toolchain.lld_link(), "/lib", "/out:" + lib, "@" + rsp], check=True)
         print("wrote %s (%d objects, %d MB)" % (lib, len(objs), os.path.getsize(lib) >> 20))
-    if a.standalone and not a.only and not vk_only and LINUX:
+    if a.standalone and not a.only and not vk_only and MACOS:
+        exe = os.path.join(out, EXE)   # (+ relink.map: crash offsets -> f_<guest address>)
+        t = time.time()
+        # (-exported_symbol: the window's state, which the Vulkan back end's own Win32 calls read by name; nothing else exported,
+        # so -dead_strip has the entry point as its root)
+        r = subprocess.run([cc] + target() + ["-o", exe, "-Wl,-map," + exe + ".map", "-Wl,-dead_strip",
+                                              "-Wl,-exported_symbol,_hos_posix_*", "@" + rsp] + HOT_ORDER() +
+                           (FFMPEG_LX[1] if FFMPEG_LX else []) + HOST_LIBS,
+                           capture_output=True, text=True)
+        if r.returncode:
+            link_failed("", r, t)
+            return 1
+        print("linked %s: %d MB (%.0fs)" % (exe, os.path.getsize(exe) >> 20, time.time() - t))
+    elif a.standalone and not a.only and not vk_only and LINUX:
         exe = os.path.join(out, EXE)   # (+ relink-game.map: crash offsets -> f_<guest address>)
         t = time.time()
         # (--export-dynamic-symbol: the window's state, which the Vulkan back end's own Win32 calls read by name)
@@ -1271,7 +1321,12 @@ def main():
         vrsp = os.path.join(out, "vk_objs.rsp")
         open(vrsp, "w", encoding="utf-8").write("\n".join('"%s"' % j[2].replace("\\", "/") for j in vk_jobs))
         t = time.time()
-        if LINUX:   # (its C++ runtime inside: the game folder runs where the AppImage's sysroot is older than the system)
+        if MACOS:   # (Apple's ld; the system's libc++. Mach-O binds the library's own symbols to itself, as -Bsymbolic does)
+            link = [toolchain.need(toolchain.find("clang++"))] + target() + [
+                "-dynamiclib", "-o", vdll, "-Wl,-install_name,@rpath/" + VK_LIB, "-Wl,-map," + vdll + ".map", "-Wl,-dead_strip",
+                "@" + vrsp] + macho_weak_refs([j[2] for j in vk_jobs]) + \
+                ([ngx_library(NGX_SDK, True)] if NGX_SDK else [])
+        elif LINUX:   # (its C++ runtime inside: the game folder runs where the AppImage's sysroot is older than the system)
             link = [toolchain.need(toolchain.find("clang++"))] + target() + [
                 "-fuse-ld=lld", "-shared", "-o", vdll, "-Wl,-Map=" + vdll + ".map", "-Wl,-Bsymbolic", "-Wl,--gc-sections",
                 "-static-libstdc++", "-static-libgcc", "@" + vrsp] + \
@@ -1283,7 +1338,7 @@ def main():
         if r.returncode:
             link_failed(VK_LIB, r, t)
             return 1
-        if LINUX and not check_vk_symbols(vdll):
+        if LINUX and not MACOS and not check_vk_symbols(vdll):
             return 1
         print("linked %s: %d MB (%.0fs)" % (vdll, os.path.getsize(vdll) >> 20, time.time() - t))
         if vk_key:   # (what it was built from: the workflow ships the two as tools/prebuilt, vk_jobs_key)

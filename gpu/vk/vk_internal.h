@@ -22,6 +22,9 @@
 #include <x86intrin.h>
 #define RELINK_RDTSC() ((uint64_t)__rdtsc())
 #define RELINK_PAUSE() _mm_pause()
+#elif defined(__aarch64__)
+// (no RELINK_RDTSC: prof_now reads QueryPerformanceCounter)
+#define RELINK_PAUSE() __asm__ __volatile__("yield")
 #endif
 
 typedef struct VmaAllocation_T* VmaAllocation;   // (vk_mem_alloc.h's handle)

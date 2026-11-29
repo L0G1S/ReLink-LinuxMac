@@ -58,12 +58,20 @@ static void faces_load(void) {
                                     "/usr/share/fonts/dejavu/DejaVuSans.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
                                     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
                                     "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
-                                    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"};
+                                    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+#ifdef __APPLE__   /* (macOS: no fontconfig; Arial is in every install) */
+                                    "/System/Library/Fonts/Supplemental/Arial.ttf",
+#endif
+                                    };
     static const char *bold[] = {"/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
                                  "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/noto/NotoSans-Bold.ttf",
                                  "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
                                  "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
-                                 "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"};
+                                 "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+#ifdef __APPLE__
+                                 "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+#endif
+                                 };
     char path[4096];
     /* (a font beside the game first: fonts/regular.ttf, fonts/bold.ttf) */
     GetModuleFileNameA(NULL, path, sizeof path);

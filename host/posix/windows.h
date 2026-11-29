@@ -101,7 +101,12 @@ typedef struct { LONG cx, cy; } SIZE;
 #define _mkdir(p) mkdir((p), 0755)
 #define _getpid getpid
 #define _countof(a) (sizeof(a) / sizeof((a)[0]))
+#ifdef __APPLE__
+#include <crt_externs.h>   /* (a dylib has no `environ` of its own) */
+#define _environ (*_NSGetEnviron())
+#else
 #define _environ environ
+#endif
 #define _fileno fileno
 #define _chsize_s(fd, size) ftruncate((fd), (off_t)(size))
 #define _atoi64 atoll
