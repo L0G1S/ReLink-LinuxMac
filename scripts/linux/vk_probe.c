@@ -50,7 +50,8 @@ static PFN_vkCreateInstance vkCreateInstance;
     X(vkCmdPipelineBarrier) X(vkCmdClearColorImage) X(vkCmdFillBuffer) X(vkCmdCopyBuffer) X(vkQueueSubmit) \
     X(vkQueueWaitIdle) X(vkDeviceWaitIdle) X(vkCreateSemaphore) X(vkDestroySemaphore) X(vkCreateFence) X(vkDestroyFence) \
     X(vkWaitForFences) X(vkResetFences) X(vkGetMemoryHostPointerPropertiesEXT) X(vkAllocateMemory) X(vkFreeMemory) \
-    X(vkCreateBuffer) X(vkDestroyBuffer) X(vkGetBufferMemoryRequirements) X(vkBindBufferMemory)
+    X(vkCreateBuffer) X(vkDestroyBuffer) X(vkGetBufferMemoryRequirements) X(vkBindBufferMemory) \
+    X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdPipelineBarrier2) X(vkMapMemory)
 #define DECL(f) static PFN_##f f;
 VKF(DECL)
 #define LOAD(f) if (!f) f = (PFN_##f)vkGetInstanceProcAddr(inst, #f);
@@ -340,6 +341,7 @@ static int pick(const Dev *d, int n, int want) {
 }
 
 /* ---- the device ---- */
+static const Dev *probe_dev;   /* (the picked device, for the start-up screen path's buffers) */
 typedef struct {
     VkDevice dev;
     VkQueue q;
@@ -370,7 +372,10 @@ static int make_device(const Dev *d, VkSurfaceKHR surface, Gpu *g) {
     const float prio = 1.0f;
     VkDeviceQueueCreateInfo qi = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qi.queueFamilyIndex = g->qf, qi.queueCount = 1, qi.pQueuePriorities = &prio;
+    VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    f13.synchronization2 = VK_TRUE;   /* (the renderer's barriers: vkCmdPipelineBarrier2) */
     VkDeviceCreateInfo ci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    if (d->p.apiVersion >= VK_API_VERSION_1_3) ci.pNext = &f13;
     ci.queueCreateInfoCount = 1, ci.pQueueCreateInfos = &qi, ci.enabledExtensionCount = k, ci.ppEnabledExtensionNames = exts;
     VkResult r = vkCreateDevice(d->pd, &ci, NULL, &g->dev);
     if (r != VK_SUCCESS) { FAIL("vkCreateDevice: %d", r); return 0; }
@@ -441,6 +446,127 @@ static void surface_report(const Dev *d, VkSurfaceKHR s, VkSurfaceCapabilitiesKH
     NOTE("present modes: %s", line);
 }
 
+/* ---- the renderer's start-up screen path (gpu/vk/vk_menu.cpp copy_over): a picture drawn by the CPU into a host-visible
+   buffer, copied onto the swapchain image in TRANSFER_DST layout after a transfer-to-transfer vkCmdPipelineBarrier2, as one
+   region or as one region a run of pixels (a "keyed" bitmap, the menu's: hundreds of regions) ---- */
+static int find_type(const VkPhysicalDeviceMemoryProperties *mp, uint32_t bits, VkMemoryPropertyFlags want) {
+    for (uint32_t i = 0; i < mp->memoryTypeCount; i++)
+        if ((bits >> i & 1) && (mp->memoryTypes[i].propertyFlags & want) == want) return (int)i;
+    for (uint32_t i = 0; i < mp->memoryTypeCount; i++)
+        if (bits >> i & 1) return (int)i;
+    return -1;
+}
+typedef struct { VkBuffer buf; VkDeviceMemory mem; uint8_t *map; VkDeviceSize size; } HostBuf;
+static int host_buffer(const Dev *d, Gpu *g, VkDeviceSize size, VkBufferUsageFlags usage, HostBuf *b) {
+    memset(b, 0, sizeof *b);
+    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bi.size = size, bi.usage = usage;
+    if (vkCreateBuffer(g->dev, &bi, NULL, &b->buf) != VK_SUCCESS) return 0;
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(g->dev, b->buf, &req);
+    VkPhysicalDeviceMemoryProperties mp;
+    vkGetPhysicalDeviceMemoryProperties(d->pd, &mp);
+    const int type = find_type(&mp, req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize = req.size, ai.memoryTypeIndex = (uint32_t)type;
+    if (type < 0 || vkAllocateMemory(g->dev, &ai, NULL, &b->mem) != VK_SUCCESS) return 0;
+    vkBindBufferMemory(g->dev, b->buf, b->mem, 0);
+    if (vkMapMemory(g->dev, b->mem, 0, VK_WHOLE_SIZE, 0, (void **)&b->map) != VK_SUCCESS) return 0;
+    b->size = size;
+    return 1;
+}
+static void host_buffer_free(Gpu *g, HostBuf *b) {
+    if (b->buf) vkDestroyBuffer(g->dev, b->buf, NULL);
+    if (b->mem) vkFreeMemory(g->dev, b->mem, NULL);
+    memset(b, 0, sizeof *b);
+}
+static uint32_t picture_px(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {   /* (B, G, R, A in memory: B8G8R8A8) */
+    const uint32_t r = 255 * x / (w ? w : 1), gr = 255 * y / (h ? h : 1), bl = 255 - r;
+    return bl | gr << 8 | r << 16 | 0xFFu << 24;
+}
+static void transfer_barrier(Gpu *g) {   /* (menu_record's, before copy_over) */
+    VkMemoryBarrier2 mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    mb.srcStageMask = mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.memoryBarrierCount = 1, di.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(g->cmd, &di);
+}
+/* the picture (pw x ph) at (x, y): one region, or keyed (two runs a line, its middle left out) */
+static uint32_t record_copy(Gpu *g, VkImage img, HostBuf *pic, uint32_t pw, uint32_t ph, int32_t x, int32_t y, int keyed) {
+    static VkBufferImageCopy at[4096];
+    uint32_t n = 0;
+    if (!keyed) {
+        VkBufferImageCopy c = {0};
+        c.bufferRowLength = pw;
+        c.imageSubresource = (VkImageSubresourceLayers){VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        c.imageOffset = (VkOffset3D){x, y, 0};
+        c.imageExtent = (VkExtent3D){pw, ph, 1};
+        at[n++] = c;
+    } else {
+        for (uint32_t ry = 0; ry < ph && n + 2 <= 4096; ry++)
+            for (int k = 0; k < 2; k++) {   /* (the line's left and right thirds: copy_over's runs, offsets within the bitmap) */
+                VkBufferImageCopy c = {0};
+                const uint32_t rx = k ? 2 * pw / 3 : 0, rw = pw / 3;
+                c.bufferOffset = ((uint64_t)ry * pw + rx) * 4;
+                c.bufferRowLength = pw;
+                c.imageSubresource = (VkImageSubresourceLayers){VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                c.imageOffset = (VkOffset3D){x + (int32_t)rx, y + (int32_t)ry, 0};
+                c.imageExtent = (VkExtent3D){rw, 1, 1};
+                at[n++] = c;
+            }
+    }
+    vkCmdCopyBufferToImage(g->cmd, pic->buf, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, n, at);
+    return n;
+}
+/* frame 0's check: the image read back where each picture went, against the picture (keyed: only its two runs) */
+static void copy_check(Gpu *g, VkImage img, VkExtent2D e, HostBuf *pic, uint32_t pw, uint32_t ph, const int32_t at[2][2],
+                       const uint32_t regions[2], const Dev *d) {
+    HostBuf rb;
+    if (!host_buffer(d, g, (VkDeviceSize)e.width * e.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &rb)) {
+        FAIL("start-up screen path: no read-back buffer");
+        return;
+    }
+    begin(g);
+    VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = img;
+    b.subresourceRange = (VkImageSubresourceRange){VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    b.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(g->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+    VkBufferImageCopy c = {0};
+    c.imageSubresource = (VkImageSubresourceLayers){VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.imageExtent = (VkExtent3D){e.width, e.height, 1};
+    vkCmdCopyImageToBuffer(g->cmd, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buf, 1, &c);
+    b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    b.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT, b.dstAccessMask = 0;
+    vkCmdPipelineBarrier(g->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+    VkBufferMemoryBarrier hb = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+    hb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, hb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    hb.srcQueueFamilyIndex = hb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    hb.buffer = rb.buf, hb.size = VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(g->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, NULL, 1, &hb, 0, NULL);
+    const VkResult r = submit_wait(g);
+    for (int k = 0; k < 2 && r == VK_SUCCESS; k++) {
+        uint64_t bad = 0, checked = 0;
+        for (uint32_t y = 0; y < ph; y++)
+            for (uint32_t x = 0; x < pw; x++) {
+                if (k && x >= pw / 3 && x < 2 * pw / 3) continue;   /* (the keyed picture's middle is not copied) */
+                if (k && x >= 2 * pw / 3 + pw / 3) continue;
+                const uint32_t want = ((const uint32_t *)pic->map)[(uint64_t)y * pw + x];
+                const uint32_t got = ((const uint32_t *)rb.map)[(uint64_t)(at[k][1] + (int32_t)y) * e.width + (uint32_t)(at[k][0] + (int32_t)x)];
+                checked++, bad += got != want;
+            }
+        if (!bad) OK("start-up screen path, %s (%u region%s): %llu pixels copied from host memory onto the swapchain image, read back exact",
+                     k ? "keyed" : "one region", regions[k], regions[k] == 1 ? "" : "s", (unsigned long long)checked);
+        else FAIL("start-up screen path, %s (%u regions): %llu of %llu pixels differ on the swapchain image", k ? "keyed" : "one region",
+                  regions[k], (unsigned long long)bad, (unsigned long long)checked);
+    }
+    if (r != VK_SUCCESS) FAIL("start-up screen path: the read-back's submit %d", r);
+    host_buffer_free(g, &rb);
+}
+
 static void present_test(Gpu *g, VkSurfaceKHR s, const VkSurfaceCapabilitiesKHR *caps, VkSurfaceFormatKHR fmt,
                          VkExtent2D extent, VkPresentModeKHR mode, int frames) {
     VkSwapchainCreateInfoKHR ci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
@@ -448,7 +574,8 @@ static void present_test(Gpu *g, VkSurfaceKHR s, const VkSurfaceCapabilitiesKHR 
     ci.minImageCount = caps->minImageCount + 1;
     if (caps->maxImageCount && ci.minImageCount > caps->maxImageCount) ci.minImageCount = caps->maxImageCount;
     ci.imageFormat = fmt.format, ci.imageColorSpace = fmt.colorSpace, ci.imageExtent = extent, ci.imageArrayLayers = 1;
-    ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (caps->supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                    (caps->supportedUsageFlags & (VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT));
     ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ci.preTransform = caps->currentTransform;
     ci.compositeAlpha = caps->supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
@@ -467,6 +594,18 @@ static void present_test(Gpu *g, VkSurfaceKHR s, const VkSurfaceCapabilitiesKHR 
     vkCreateSemaphore(g->dev, &si, NULL, &acquired);
     vkCreateSemaphore(g->dev, &si, NULL, &done);
     const int clear = (ci.imageUsage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0;
+    /* (the start-up screen's path, on FIFO's run: a picture a third of the window each way, twice: one region at the left,
+       keyed at the right; checked on frame 0 when the image can be read back) */
+    HostBuf pic = {0};
+    const uint32_t pw = extent.width / 3, ph = extent.height / 3;
+    const int32_t at[2][2] = {{(int32_t)(extent.width / 12), (int32_t)(extent.height / 3)},
+                              {(int32_t)(extent.width - extent.width / 12 - pw), (int32_t)(extent.height / 3)}};
+    uint32_t regions[2] = {0, 0};
+    const int copies = clear && mode == VK_PRESENT_MODE_FIFO_KHR && vkCmdPipelineBarrier2 && pw && ph &&
+                       host_buffer(probe_dev, g, (VkDeviceSize)pw * ph * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &pic);
+    if (copies)
+        for (uint32_t y = 0; y < ph; y++)
+            for (uint32_t x = 0; x < pw; x++) ((uint32_t *)pic.map)[(uint64_t)y * pw + x] = picture_px(x, y, pw, ph);
     double first = 0, last = 0;
     int shown = 0;
     for (int f = 0; f < frames; f++) {
@@ -487,6 +626,11 @@ static void present_test(Gpu *g, VkSurfaceKHR s, const VkSurfaceCapabilitiesKHR 
             const float t = (float)f / (float)(frames > 1 ? frames - 1 : 1);
             VkClearColorValue c = {{0.1f + 0.6f * t, 0.3f, 0.7f - 0.5f * t, 1.0f}};
             vkCmdClearColorImage(g->cmd, img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &b.subresourceRange);
+            if (copies) {
+                transfer_barrier(g);
+                regions[0] = record_copy(g, img[idx], &pic, pw, ph, at[0][0], at[0][1], 0);
+                regions[1] = record_copy(g, img[idx], &pic, pw, ph, at[1][0], at[1][1], 1);
+            }
             b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
             b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, b.dstAccessMask = 0;
             vkCmdPipelineBarrier(g->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL, 1, &b);
@@ -507,7 +651,12 @@ static void present_test(Gpu *g, VkSurfaceKHR s, const VkSurfaceCapabilitiesKHR 
         if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { FAIL("swapchain (%s): vkQueuePresentKHR %d at frame %d", mode_name(mode), r, f); break; }
         last = now_ms();
         if (!shown++) first = last;
+        if (copies && f == 0 && (ci.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
+            vkQueueWaitIdle(g->q);
+            copy_check(g, img[idx], extent, &pic, pw, ph, at, regions, probe_dev);
+        }
     }
+    if (copies) host_buffer_free(g, &pic);
     vkDeviceWaitIdle(g->dev);
     if (shown == frames)
         OK("swapchain (%s): %u images %ux%u, %d %s frames presented, %.2f ms apart", mode_name(mode), n, extent.width,
@@ -521,13 +670,6 @@ static void present_test(Gpu *g, VkSurfaceKHR s, const VkSurfaceCapabilitiesKHR 
 #define GUEST_BASE 0x100000000000ULL   /* (third_party/a64-kit/rt/a64.h A64_HOST_BASE) */
 #define GUEST_SPACE (1ULL << 39)
 
-static int find_type(const VkPhysicalDeviceMemoryProperties *mp, uint32_t bits, VkMemoryPropertyFlags want) {
-    for (uint32_t i = 0; i < mp->memoryTypeCount; i++)
-        if ((bits >> i & 1) && (mp->memoryTypes[i].propertyFlags & want) == want) return (int)i;
-    for (uint32_t i = 0; i < mp->memoryTypeCount; i++)
-        if (bits >> i & 1) return (int)i;
-    return -1;
-}
 
 /* one import: the memory and a buffer over it; 0 when the driver refuses, with why */
 static int import_one(const Dev *d, Gpu *g, uint8_t *p, VkDeviceSize size, VkDeviceMemory *mem, VkBuffer *buf, char *why,
@@ -701,6 +843,7 @@ int main(int argc, char **argv) {
     if (pick_i < 0) { FAIL("no Vulkan 1.3 device to pick%s", want_device >= 0 ? " (--device)" : ""); return 1; }
     printf("\n==> the renderer's pick: device %d, %s\n", pick_i, devs[pick_i].p.deviceName);
     const Dev *d = &devs[pick_i];
+    probe_dev = d;
 
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     void *win = NULL;
