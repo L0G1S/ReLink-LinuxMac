@@ -1,15 +1,16 @@
-# Project ReLink-linux
+# ReLink-LinuxMac
 
-**Zelda OOT Remake Recomp, on Linux.** An unofficial static recompilation of *The Legend of Zelda: Ocarina of Time* (the
-Switch 2 remake) into a native Linux game: the game's code is translated to PC code and compiled on your machine, with no
-emulator.
+**Zelda OOT Remake Recomp, on Linux and macOS.** An unofficial static recompilation of *The Legend of Zelda: Ocarina of
+Time* (the Switch 2 remake) into a native Linux (and soon macOS) game: the game's code is translated to PC code and
+compiled on your machine, with no emulator.
 
-This is a fork of [Project ReLink](https://github.com/pixl27/ProjectReLink) by pixl27 that builds and plays it on Linux:
-Ubuntu and Debian, Fedora and Nobara, Arch and their relatives, with one script. macOS is [planned](#macos).
+ReLink-LinuxMac is a fork of [Project ReLink](https://github.com/pixl27/ProjectReLink) by pixl27 that builds and plays it
+on Linux: Ubuntu and Debian, Fedora and Nobara, Arch and their relatives, with one script. macOS is
+[in progress](#macos).
 
 **No game files are in this repository.** ReLink builds the game on your PC from your own copy.
 
-**Help:** report problems on [this fork's issues](https://github.com/L0G1S/ProjectReLink-Linux/issues) with your logs
+**Help:** report problems on [this fork's issues](https://github.com/L0G1S/ReLink-LinuxMac/issues) with your logs
 ([Reporting a result](#reporting-a-result) says which). The [Project ReLink Discord](https://discord.gg/RFNUtCQk8j) is
 upstream's community, for questions about the game itself.
 
@@ -29,8 +30,8 @@ Other versions do not work: `setup.sh` checks your copy and says so before it bu
 ## Install and play
 
 ```bash
-git clone https://github.com/L0G1S/ProjectReLink-Linux.git
-cd ProjectReLink-Linux
+git clone https://github.com/L0G1S/ReLink-LinuxMac.git
+cd ReLink-LinuxMac
 ./setup.sh
 ```
 
@@ -285,10 +286,11 @@ reporting too: it fills a cell of the tracker.
 
 ## macOS
 
-Planned, not started. It would be added here rather than in another fork: it can build on the same POSIX layer
-(`host/posix`) and the same build scripts. Its hard parts are known: Vulkan through MoltenVK, which has no mesh shaders
-(so the slower fallback), Apple Silicon's ARM64 where the build assumes x86-64 today, and its 16 KB memory pages where the
-memory code assumes 4 KB.
+In progress on the `macos` branch, in this repository rather than another fork: it builds on the same POSIX layer
+(`host/posix`) and the same build scripts, for Apple Silicon (ARM64). So far the Vulkan back end builds and links
+there; the host layer, the full build and `setup.sh`'s macOS path come next. Its hard parts are known: neither Vulkan
+driver on macOS (KosmicKrisp first, then MoltenVK) has mesh shaders, so the game takes its slower fallback; the build
+assumes x86-64 in places; and Apple Silicon's 16 KB memory pages meet memory code written for 4 KB.
 
 ## Black cliffs, blurry rocks, missing models, a slow adult Link: check your dump
 
@@ -388,8 +390,8 @@ and `host/posix/`, which stands in for the Windows calls the code makes.
 
 Project ReLink is free software under the [GNU General Public License, version 3 or later](LICENSE) (GPL-3.0-or-later).
 
-ProjectReLink-Linux is a modified version of [Project ReLink](https://github.com/pixl27/ProjectReLink) by pixl27, under
-the same license. Its changes, the Linux support, were made in November 2026.
+ReLink-LinuxMac (formerly ProjectReLink-Linux) is a modified version of [Project ReLink](https://github.com/pixl27/ProjectReLink)
+by pixl27, under the same license. Its changes, the Linux and macOS support, were made in November 2026.
 
 Project ReLink is a modified version of [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot), which is itself a fork
 of [Hookshot](https://github.com/NotRexed/Hookshot) by NotRexed; both are released under the GPL-3.0-or-later. ReLink's
