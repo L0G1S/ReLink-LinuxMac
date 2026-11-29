@@ -361,18 +361,80 @@ class ProcessMemory(ctypes.Structure):   # (Windows' PROCESS_MEMORY_COUNTERS, fo
                [(f, ctypes.c_size_t) for f in ("peak_ws", "ws", "qpp", "qp", "qnpp", "qnp", "pf", "peak_pf")]
 
 
+class MachVmStatistics(ctypes.Structure):   # (macOS: mach/vm_statistics.h's vm_statistics64, for host_statistics64)
+    _fields_ = [(f, ctypes.c_uint32) for f in ("free", "active", "inactive", "wire")] + \
+               [(f, ctypes.c_uint64) for f in ("zero_fill", "reactivations", "pageins", "pageouts", "faults", "cow_faults",
+                                               "lookups", "hits", "purges")] + \
+               [(f, ctypes.c_uint32) for f in ("purgeable", "speculative")] + \
+               [(f, ctypes.c_uint64) for f in ("decompressions", "compressions", "swapins", "swapouts")] + \
+               [(f, ctypes.c_uint32) for f in ("compressor", "throttled", "external", "internal")] + \
+               [(f, ctypes.c_uint64) for f in ("uncompressed_in_compressor", "swapped")]
+
+
+class RusageInfo(ctypes.Structure):   # (macOS: sys/resource.h's rusage_info_v2, for proc_pid_rusage)
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)] + \
+               [(f, ctypes.c_uint64) for f in ("user_time", "system_time", "pkg_idle_wkups", "interrupt_wkups", "pageins",
+                                               "wired_size", "resident_size", "phys_footprint")] + [("rest", ctypes.c_uint64 * 10)]
+
+
+LIBSYSTEM = []   # (macOS: libSystem through ctypes, loaded once)
+
+
+def libsystem():
+    if not LIBSYSTEM:
+        lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        lib.mach_host_self.restype = ctypes.c_uint32
+        LIBSYSTEM.append(lib)
+    return LIBSYSTEM[0]
+
+
+def mac_free_bytes():
+    """(macOS) The memory that can be had without swapping or compressing: the free pages (the speculative ones among them),
+    the inactive and the purgeable ones, as host/posix/darwin_posix.h's GlobalMemoryStatusEx counts it for the game"""
+    lib = libsystem()
+    vm = MachVmStatistics()
+    n = ctypes.c_uint32(ctypes.sizeof(vm) // 4)
+    host = lib.mach_host_self()
+    try:
+        if lib.host_statistics64(host, 4, ctypes.byref(vm), ctypes.byref(n)):   # (HOST_VM_INFO64)
+            raise OSError("host_statistics64 failed")
+    finally:
+        lib.mach_port_deallocate(ctypes.c_uint32.in_dll(lib, "mach_task_self_"), host)
+    return (vm.free + vm.inactive + vm.purgeable) * os.sysconf("SC_PAGE_SIZE")
+
+
+def mac_tree_footprint(pid):
+    """(macOS) A process's physical footprint (resident and compressed: what it costs the memory) with the processes it
+    started: Homebrew's clang compiles in its own process, a wrapper (ccache) runs it as a child"""
+    lib = libsystem()
+    ru = RusageInfo()
+    if lib.proc_pid_rusage(pid, 2, ctypes.byref(ru)):   # (RUSAGE_INFO_V2)
+        raise OSError("proc_pid_rusage(%d) failed" % pid)
+    n = ru.phys_footprint
+    kids = (ctypes.c_int * 64)()
+    for kid in kids[:max(0, lib.proc_listchildpids(pid, kids, ctypes.sizeof(kids)))]:
+        try:
+            n += mac_tree_footprint(kid)
+        except OSError:   # (gone since)
+            pass
+    return n
+
+
 # (what one compiler is counted at where its own need is not worked out: a hot piece (0.8-1.7 GB measured, -O2 and the profile),
 # and the compile countdown's guess of how many the free memory holds. About the median chunk's peak)
 COMPILER_MB = 1500
 
 
 def free_mb():
-    """The memory free now (MemAvailable on Linux, the available physical memory on Windows), in MB; None: not known"""
+    """The memory free now (MemAvailable on Linux, the available physical memory on Windows, mac_free_bytes on macOS), in MB;
+    None: not known"""
     try:
         if os.name == "nt":
             m = MemoryStatus()
             m.len = ctypes.sizeof(MemoryStatus)
             return m.avail >> 20 if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)) else None
+        if MACOS:
+            return mac_free_bytes() >> 20
         with open("/proc/meminfo") as f:
             for line in f:
                 if line.startswith("MemAvailable:"):
@@ -453,6 +515,8 @@ def rss_mb(proc):
     try:
         if os.name == "nt":
             return win_tree_ws(proc.pid) >> 20
+        if MACOS:
+            return mac_tree_footprint(proc.pid) >> 20
         return tree_rss(proc.pid) >> 20
     except (OSError, ValueError, AttributeError, IndexError):
         return 0
