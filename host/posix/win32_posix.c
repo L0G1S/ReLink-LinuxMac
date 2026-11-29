@@ -321,9 +321,13 @@ BOOL SetThreadPriority(HANDLE h, int p) {
     t->priority = p;
     const int nice = p <= THREAD_PRIORITY_IDLE ? 19 : p <= THREAD_PRIORITY_LOWEST ? 10 : p == THREAD_PRIORITY_BELOW_NORMAL ? 5 : 0;
 #ifdef __APPLE__
-    /* (setpriority takes a process here; a thread lowers its own class, and another thread's is left as it is) */
+    /* (setpriority takes a process here; a thread lowers its own class, and another thread's is left as it is. Below normal is
+       the default class a little lower, as nice 5 is on Linux: Utility keeps a thread, and the Metal compiler service its XPC
+       calls run in (KosmicKrisp's pipeline compiles inherit the caller's class), mostly on the efficiency cores. Lowest is
+       Utility, idle Background) */
     if (nice && pthread_equal(t->th, pthread_self()))
-        pthread_set_qos_class_self_np(nice >= 10 ? QOS_CLASS_BACKGROUND : QOS_CLASS_UTILITY, 0);
+        pthread_set_qos_class_self_np(nice >= 19 ? QOS_CLASS_BACKGROUND : nice >= 10 ? QOS_CLASS_UTILITY : QOS_CLASS_DEFAULT,
+                                      nice >= 10 ? 0 : -5);
 #else
     if (nice && t->tid) setpriority(PRIO_PROCESS, (id_t)t->tid, nice);
 #endif
