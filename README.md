@@ -66,8 +66,8 @@ Then play with `~/Games/ReLink/relink` or the menu entry.
 The first start is long, once: the game prepares its shaders, builds its graphics pipelines for your driver's cache and
 makes the compute pipelines play is known to use, with a progress screen. It does that part again after a graphics driver
 update, so that the first visit of a place does not stutter while the driver compiles, and after an update of ReLink that
-changes the renderer's shader code or state. Let it finish: a start closed during the preparation does the rest of it
-next time.
+changes the renderer's shader code or state. Let it finish: after a start
+closed during the preparation, the next one leaves out the driver's part, which is then built as you play.
 
 ![The first start: the night ends as the game gets ready](docs/loading.png)
 
@@ -89,18 +89,21 @@ next time.
 ### Updating
 
 `git pull`, then `./setup.sh --update`: the game is built again in the same folder, from the game files the folder keeps,
-so your `.nup` is not needed again. Saves (`user`), settings and mods are kept.
+so your `.nup` is not needed again. Saves, settings and mods are kept.
 
 ### Where the files go
 
-- **The game:** the folder you chose (`~/Games/ReLink` by default), with its saves, settings, logs and caches. Your copy
-  of the game is never changed.
+- **The game:** the folder you chose (`~/Games/ReLink` by default), with its settings, logs and caches. Your copy of the
+  game is never changed.
+- **Your saves:** `~/.local/share/relink` (`$XDG_DATA_HOME/relink`), outside the game folder, so a game folder built
+  again, or a new one, finds them. A `user` folder left in a game folder by an older build is moved there at the next start.
 - **The checkout:** `.relink/` (the Python environment, the downloads, the headers and your choices) and `work/` (the
   play profile).
 - **The build files:** `~/.cache/relink-builder`. They are deleted once the game is ready, except the compiled objects
   and the translated code, kept for the next update (about 850 MB).
 - **The menu entry:** `~/.local/share/applications/project-relink.desktop`.
-- **To uninstall:** delete the game folder, `~/.cache/relink-builder`, the menu entry and the checkout.
+- **To uninstall:** delete the game folder, `~/.cache/relink-builder`, the menu entry and the checkout. Your saves stay
+  in `~/.local/share/relink` until you delete that too.
 
 ## Settings
 
@@ -224,7 +227,7 @@ memory is. It writes `.relink/vk-probe/vk-probe.txt`; it is not part of `--selft
 | 0. Setup | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ | ✅ macOS 27.2 |
 | 1. Game-free build | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ | ✅ macOS 27.2 |
 | 2. Full build | ⚠️ Ubuntu 24.04 ᶜᵖ | ⚠️ Nobara 44 ᵖ | ✅ Arch ᶜ | ✅ macOS 27.2 |
-| 3. First start | ⬜ | ✅ Nobara 44 | ⬜ | 🟡 macOS 27.2 |
+| 3. First start | ⬜ | 🟡 Nobara 44 | ⬜ | ❌ macOS 27.2 |
 | 4. Play | ⬜ | 🟡 Nobara 44 | ⬜ | ⬜ |
 | 5. Extras | ⬜ | ⬜ | ⬜ | ⬜ |
 | 6. Automation | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -233,7 +236,7 @@ Phases 3 and 4 by GPU driver:
 
 | Driver | X11 | Wayland |
 |---|---|---|
-| NVIDIA (proprietary) | ⬜ | 3 ✅ · 4 🟡 (Nobara 44, KDE Plasma, RTX 5070, driver 620.70.06) |
+| NVIDIA (proprietary) | ⬜ | 3 🟡 · 4 🟡 (Nobara 44, KDE Plasma, RTX 5070, driver 620.70.06) |
 | AMD (Mesa RADV) | ⬜ | ⬜ |
 | Intel (Mesa ANV) | ⬜ | ⬜ |
 
@@ -257,23 +260,24 @@ install.
   time under the memory gate on 8 GB, with the play profile), no file failing; then `./setup.sh --update` built it
   again through `setup.sh` in 24 min 13 s. `relink` is a 347 MB arm64 executable linking only macOS's libraries and
   Homebrew's FFmpeg.
-- **Phase 3, in progress:** the game boots and the renderer starts on KosmicKrisp (no fault, about 2 GB of memory), but
-  two things stop it. The start-up shader preparation is far too slow: KosmicKrisp has Apple's Metal compiler build
-  each pipeline from source, about a minute each for the large compute programs the no-mesh-shader fallback makes,
-  so 38,809 programs would take many hours (once: Metal keeps them on disk). And the window stays black during it.
-  Next: a start that builds pipelines at first use, to reach the title screen, then the black screen, then a faster
-  preparation for macOS.
+- **Phase 3, failing:** the game boots on KosmicKrisp but shows no picture. Apple's Metal compiler runs out of memory on
+  some shaders on this 8 GB Mac, the shader preparation is far too slow, and one start stopped with threads
+  starved. Testing on this Mac has ended and moves to a bigger one. What was measured, what is only suspected, and the
+  next steps are in [docs/macos-port.md](docs/macos-port.md).
 
 Phases 2 to 4 on Nobara 44, in a KDE Plasma (Wayland) session:
 
 - **Build:** 35 min 26 s, of which 26 min 30 s compiling (20 compilers at once, 30 GB of RAM), with no file failing.
-- **First start:** the game took the RTX 5070 over the Radeon 880M (mesh shaders, mailbox presents). The first start
-  was closed during its shader preparation; the second finished it (38,809 programs prepared, 62 of them failed: still to
-  compare with an upstream log, since the translation is the same code there) and reached the title screen and the game.
-- **Play so far:** about 2.5 minutes, with keyboard and mouse, sound and the title movies, and a DualSense through SDL:
-  its buttons, its gyroscope (the game's motion controls) and its vibration. In 3D scenes (over 200 draws a frame) 57 fps
-  on average at the 60 fps cap; the lowest 2-second sample was 32.8 fps. Still to do: 30 minutes, an Xbox pad, saving
-  and loading, **F11** and **F12**.
+- **First start:** the game took the RTX 5070 over the Radeon 880M (mesh shaders, mailbox presents), and the player
+  reports it loaded fine. Not a full pass yet: the first start was closed during its shader preparation, so the second
+  left out the driver's part, and a preparation run to its end has not been seen here. Nor has X11. It prepared 38,809
+  shader programs in 50.6 s, 62 of them failed (the log does not say which; to compare with an upstream log).
+- **Play so far:** the player reports that the game and a DualSense worked. From the log: two title movies opened, sound
+  was set up, the mouse camera was used, the DualSense connected through SDL and gave the motion controls, and the game
+  sent it weak vibration. 79 samples of 120 frames, of which 14 (about 28 seconds) have over 200 draws a frame: 57 fps
+  on average at the 60 fps cap, 32.8 at the lowest. That is too little to call a measured frame rate. Not shown by the
+  log and still to check: sound as heard, the keyboard, rumble and gyroscope as felt. Still to do: 30 minutes, an Xbox
+  pad, saving and loading, **F11** and **F12**.
 
 The compilers and FFmpeg the rows were built with:
 
@@ -290,7 +294,7 @@ The compilers and FFmpeg the rows were built with:
   read that format, so the build goes on without it (it says *this compiler cannot read the play profile*). The game
   works, a little slower in play; phase 4 measures by how much. A clang of LLVM 23 or newer reads it.
 - **AMD FSR needs AMD's FidelityFX runtime built for Linux** (`libamd_fidelityfx_vk.so` in the game folder, or
-  `RX_VK_FSR_LIB=<path>`). AMD does not ship that runtime for Linux, so `setup.sh` has none to download, and the FSR rows
+  `RX_VK_FSR_LIB=<path>`). `setup.sh` has no Linux build of it to download, so the FSR rows
   say FSR is not available. The game's own upscaler remains, and so does DLSS with NVIDIA's SDK.
 - **No launcher.** Upstream's launcher does not run on Linux: [Settings](#settings) says where each of its settings goes,
   and updates are `git pull` and `./setup.sh --update`.
@@ -317,19 +321,17 @@ entry; started from a terminal, it logs to the terminal instead, so start it as
 
 ## macOS
 
-In progress on the `macos` branch, in this repository rather than another fork: it builds on the same POSIX layer
-(`host/posix`) and the same build scripts, for Apple Silicon (ARM64), macOS 14.4 or newer (26 or newer for the
-KosmicKrisp Vulkan driver). So far phase 1 passes on a Mac: `./setup.sh --selftest` installs what the build needs with
-[Homebrew](https://brew.sh) (it runs on Homebrew's bash, macOS's being too old), builds the Vulkan back end
-(`relink_vk.dylib`) and the host layer, and runs the game-free tests. `scripts/linux/vk_probe.py` opens a window on
-KosmicKrisp and presents through it. The game's own build and first start come next.
+In progress, for Apple Silicon with macOS 14.4 or newer (26 or newer for the KosmicKrisp Vulkan driver). It builds the
+whole game, but does not show a picture yet. Where it stands, and what to do on the next Mac:
+[docs/macos-port.md](docs/macos-port.md).
 
+- **Setup:** `./setup.sh` installs what the build needs with [Homebrew](https://brew.sh) (it runs on Homebrew's bash,
+  macOS's being too old).
 - **Vulkan:** an installed Vulkan loader and KosmicKrisp driver are used as they are (LunarG's Vulkan SDK puts both in
   `/usr/local`); without them `setup.sh` installs Homebrew's `vulkan-loader`, `mesa` (KosmicKrisp) and `vulkan-tools`.
-  MoltenVK is hidden from the game for now (it is a portability driver), so KosmicKrisp is the one it draws with.
-- **Its hard parts:** neither Mac driver has mesh shaders, so the game takes its slower fallback; and Apple Silicon's
-  16 KB memory pages meet memory code written for 4 KB.
-- **Memory:** the build starts compilers only as the free memory allows. On an 8 GB Mac a full build takes hours;
+  MoltenVK is hidden from the game for now (it is a portability driver), so KosmicKrisp is the one it draws with. Neither
+  has mesh shaders, so the game takes its slower fallback.
+- **Memory:** the build starts compilers only as the free memory allows: 34 minutes on an 8 GB Mac.
   `RELINK_MEM_RESERVE_GB=1.0` (default 1.5) lets a second compiler run more often.
 
 ## Black cliffs, blurry rocks, missing models, a slow adult Link: check your dump

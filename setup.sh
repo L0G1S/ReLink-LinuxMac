@@ -571,7 +571,7 @@ EOF
     fi
     cat <<EOF
   Play:      "$OUT/relink"$MENU_NOTE
-  The first start prepares the shaders once (about 16 minutes), with a progress screen.
+  The first start prepares the shaders once, with a progress screen: let it finish.
   In the game: Insert or F1 opens the menu (settings), F11 full screen, F12 a screenshot.
   Its log:   $OUT/relink_log.txt   (attach it to a bug report, with $OUT/relink_build.log)
   Rebuild after a git pull: ./setup.sh --update
