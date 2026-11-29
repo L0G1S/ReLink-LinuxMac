@@ -45,9 +45,10 @@ import toolchain as _toolchain
 # (relink) RX_TARGET=windows on Linux: the Windows game, with llvm-mingw's Linux release (RELINK_MINGW, or llvm-mingw
 # beside the builder), to run under Proton or copy to a Windows PC
 LINUX, CROSS = not _toolchain.windows(), _toolchain.windows() and os.name != "nt"
+MACOS = LINUX and sys.platform == "darwin"   # (macOS: the Linux paths, with Mach-O's names and Apple's linker; nx2/build.py)
 # (SDL2.dll is sdl2-compat: it loads SDL3.dll from beside the exe. Left out of bin\ since v2.0.0, it said "Failed loading SDL3
 # library" three times and no controller worked: Discord #bug-reporting, 11-08)
-BESIDE = ["relink", "relink_vk.so", "libSDL2-2.0.so.0"] if LINUX else ["relink-game.exe", "relink_vk.dll", "SDL2.dll", "SDL3.dll", "wgpu_native.dll", "amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll", "amd_fidelityfx_vk.dll", "LICENSE-FidelityFX.txt"]
+BESIDE = ["relink", "relink_vk.dylib"] if MACOS else ["relink", "relink_vk.so", "libSDL2-2.0.so.0"] if LINUX else ["relink-game.exe", "relink_vk.dll", "SDL2.dll", "SDL3.dll", "wgpu_native.dll", "amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll", "amd_fidelityfx_vk.dll", "LICENSE-FidelityFX.txt"]
 LANGUAGES = [("en-US", "English (US)"), ("en-GB", "English (UK)"), ("fr", "French (France)"), ("fr-CA", "French (Canada)"), ("de", "German"),
              ("it", "Italian"), ("es", "Spanish (Spain)"), ("es-419", "Spanish (Latin America)"), ("pt-BR", "Portuguese (Brazil)"), ("nl", "Dutch"),
              ("pl", "Polish"), ("ru", "Russian"), ("ja", "Japanese"), ("ko", "Korean"), ("zh-Hans", "Chinese (Simplified)"),
@@ -574,9 +575,15 @@ def check_cpp_library(toolchain):
              "Visual Studio 2022 (or install it), then build again.")
 
 
+def macos_sdk():
+    """(macOS) the SDK nx2/build.py compiles against: SDKROOT, else the one xcrun names"""
+    return os.environ.get("SDKROOT") or subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture_output=True,
+                                                       text=True).stdout.strip()
+
+
 def check_linux_compiler():
     """(linux) A C compiler that builds and links a program here (the AppImage's own clang and sysroot, else the system's):
-    found now, not 40 minutes in"""
+    found now, not 40 minutes in. (macOS: Homebrew's clang with the SDK and Apple's ld, as nx2/build.py links)"""
     sys.path.insert(0, os.path.join(ROOT, "third_party", "a64-kit", "tools"))
     import toolchain
     cc = toolchain.find("clang")
@@ -587,11 +594,16 @@ def check_linux_compiler():
         src = os.path.join(d, "t.c")
         with open(src, "w") as f:
             f.write(chr(10).join(("#include <stdio.h>", "#include <pthread.h>", "int main(void) { return 0; }", "")))
-        r = subprocess.run([cc] + (["--sysroot=" + sysroot] if sysroot else []) + ["-fuse-ld=lld", src, "-o", os.path.join(d, "t")],
+        target = ["-isysroot", macos_sdk(), "-mmacosx-version-min=14.4"] if MACOS else \
+            (["--sysroot=" + sysroot] if sysroot else []) + ["-fuse-ld=lld"]
+        r = subprocess.run([cc] + target + [src, "-o", os.path.join(d, "t")],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:
         print(r.stdout + r.stderr, flush=True)
         errors = [l for l in r.stderr.splitlines() if "error" in l]
+        if MACOS:
+            fail("The compiler could not build a test program: %s (brew install llvm, with Homebrew's llvm first on PATH, "
+                 "and the Command Line Tools or Xcode: ./setup.sh checks both)" % (errors[0] if errors else "no message"))
         fail("The compiler could not build a test program: %s (install clang, lld and your system's C library headers: "
              "libc6-dev on Debian and Ubuntu, glibc-devel on Fedora)" % (errors[0] if errors else "no message"))
 
@@ -800,8 +812,13 @@ def _drop_stale_linux(work):
     import hashlib
     sysroot = os.environ.get("RELINK_SYSROOT", "")
     stdio = os.path.join(sysroot, "usr", "include", "stdio.h") if sysroot else "/usr/include/stdio.h"
+    if MACOS:   # (the SDK's, with its version: an Xcode or Command Line Tools update keeps its path)
+        sysroot = macos_sdk()
+        stdio = os.path.join(sysroot, "usr", "include", "stdio.h")
     try:
         body = open(stdio, "rb").read()
+        if MACOS:
+            body += subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-version"], capture_output=True).stdout
     except OSError:
         return
     sys.path.insert(0, os.path.join(ROOT, "third_party", "a64-kit", "tools"))
