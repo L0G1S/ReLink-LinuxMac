@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Project ReLink on Linux: installs what the build needs, downloads the release files it uses, asks for your copy of the
+# ReLink-LinuxMac: Project ReLink on Linux. Installs what the build needs, downloads the release files it uses, asks for your copy of the
 # game and builds it into a folder you play from. Ubuntu/Debian, Fedora/Nobara and Arch (and their relatives).
 #
 #   ./setup.sh                 everything, asking as it goes
@@ -413,7 +413,7 @@ EOF
 }
 
 # ---- the run ----
-echo "${B}Project ReLink for Linux${N}: $PRETTY${FAMILY:+ ($FAMILY family)}"
+echo "${B}ReLink-LinuxMac${N} (Project ReLink for Linux): $PRETTY${FAMILY:+ ($FAMILY family)}"
 [ "$(id -u)" != 0 ] || [ "$SKIP_DEPS" = 1 ] || [ -f /.dockerenv ] || [ -f /run/.containerenv ] ||
     echo "  ${Y}Running as root: the game folder and .relink will belong to root. Run as your own user (it asks for sudo itself).${N}"
 [ "$SKIP_DEPS" = 1 ] || install_deps
