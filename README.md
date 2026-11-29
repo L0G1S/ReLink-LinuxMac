@@ -219,15 +219,15 @@ memory is. It writes `.relink/vk-probe/vk-probe.txt`; it is not part of `--selft
 
 ✅ passed · ⚠️ passed with a known gap · 🟡 in progress · ❌ failing · ⬜ not tested yet
 
-| Phase | Ubuntu / Debian | Fedora / Nobara | Arch |
-|---|---|---|---|
-| 0. Setup | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ |
-| 1. Game-free build | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ |
-| 2. Full build | ⬜ | ⚠️ Nobara 44 ᵖ | ⬜ |
-| 3. First start | ⬜ | ✅ Nobara 44 | ⬜ |
-| 4. Play | ⬜ | 🟡 Nobara 44 | ⬜ |
-| 5. Extras | ⬜ | ⬜ | ⬜ |
-| 6. Automation | ⬜ | ⬜ | ⬜ |
+| Phase | Ubuntu / Debian | Fedora / Nobara | Arch | macOS ᵐ |
+|---|---|---|---|---|
+| 0. Setup | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ | ✅ macOS 27.2 |
+| 1. Game-free build | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ | ✅ macOS 27.2 |
+| 2. Full build | ⚠️ Ubuntu 24.04 ᶜᵖ | ⚠️ Nobara 44 ᵖ | ✅ Arch ᶜ | 🟡 macOS 27.2 |
+| 3. First start | ⬜ | ✅ Nobara 44 | ⬜ | ⬜ |
+| 4. Play | ⬜ | 🟡 Nobara 44 | ⬜ | ⬜ |
+| 5. Extras | ⬜ | ⬜ | ⬜ | ⬜ |
+| 6. Automation | ⬜ | ⬜ | ⬜ | ⬜ |
 
 Phases 3 and 4 by GPU driver:
 
@@ -239,7 +239,18 @@ Phases 3 and 4 by GPU driver:
 
 Checked on 2026-11-29, on a laptop with a Ryzen AI 9 365 (Radeon 880M) and an RTX 5070, running Nobara 44. ᶜ: in a
 rootless podman container of that distribution, on the same laptop (no GPU inside, which phases 0 and 1 do not need).
-ᵖ: built without the play profile (see [Known gaps](#known-gaps)).
+ᵖ: built without the play profile (see [Known gaps](#known-gaps)). ᵐ: on the `macos` branch, on a MacBook with an Apple
+A18 Pro (6 cores, 8 GB, 16 KB pages), macOS 27.2.1, with the KosmicKrisp Vulkan driver.
+
+**Full builds in containers (phase 2, ᶜ):** the whole game built from the tester's own `.nup` in a fresh Ubuntu 24.04 and a
+fresh Arch container, each with nothing but `./setup.sh --yes --nup <file>` (it installed every package itself), on the
+same laptop under `nice`: Ubuntu in 26 min 37 s (21 min 54 s compiling, without the play profile), Arch in 27 min 34 s
+(19 min 35 s compiling, with it), no file failing on either. A container has no GPU, so their phase 3 waits for a real
+install.
+
+**macOS so far:** `./setup.sh --selftest` passes (`relink_vk.dylib`, the host layer linked, the game-free tests).
+`scripts/linux/vk_probe.py` (on the `macos` branch) opened a window, presented through KosmicKrisp at 60 Hz and imported
+the game's memory for the GPU directly; it passes on Nobara too. The game's own build is running there now.
 
 Phases 2 to 4 on Nobara 44, in a KDE Plasma (Wayland) session:
 
@@ -259,6 +270,7 @@ The compilers and FFmpeg the rows were built with:
 | Ubuntu 24.04 | 18.1.3 | 60.31 | 3.12 | not readable (built without it) |
 | Nobara 44, Fedora 44 | 22.1.8 | 62.28 | 3.14 | not readable (built without it) |
 | Arch | 23.1.5 | 63.24 | 3.14 | readable |
+| macOS 27.2 | 23.1.6 (Homebrew's LLVM) | FFmpeg 9.1 | 3.13 | readable |
 
 ### Known gaps
 
