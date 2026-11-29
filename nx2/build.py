@@ -694,7 +694,9 @@ def write_info(out):
 def flag_text(fl):
     """The flags an object key is named by. Include folders are left out (their headers are in deps). The builder's
     own folder is <root> (issue 565: versions\\<tag>\\... made every update look new). --sysroot= is <sysroot>: the
-    AppImage mount is a new /tmp/.mount_... path every start, and that path is not a change in the headers."""
+    AppImage mount is a new /tmp/.mount_... path every start, and that path is not a change in the headers. The macOS SDK is <sdk>:
+    xcrun names the same one MacOSX.sdk or MacOSX<version>.sdk, and an Xcode update keeps its path (make_game.py stamps its
+    headers, drop_stale_objects)."""
     kept = []
     for f in fl:
         if f.startswith("-I"):
@@ -703,6 +705,8 @@ def flag_text(fl):
             f = "--sysroot=<sysroot>"
         else:
             f = f.replace(kit.ROOT, "<root>")
+            if MACOS_SDK:   # (macOS: the SDK by any of its names, MacOSX.sdk or MacOSX27.2.sdk; its headers are make_game's stamp)
+                f = f.replace(MACOS_SDK, "<sdk>")
         kept.append(f)
     return " ".join(kept)
 
