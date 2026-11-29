@@ -105,7 +105,8 @@ def main():
 
     build_text = (ROOT / "nx2" / "build.py").read_text(encoding="utf-8")
     start = build_text.index('# (--export-dynamic-symbol:')
-    end = build_text.index("undefined =", start)
+    # (the final Linux link's command, up to its failure report: link_failed since issue 177, "undefined =" before)
+    end = build_text.index("link_failed(", start)
     if re.search(r'\[\s*["\']-fprofile-instr-generate', build_text[start:end]):
         raise SystemExit("pgo rt linux: final Linux link must not request compiler-rt profile")
 

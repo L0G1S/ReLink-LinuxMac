@@ -1,0 +1,7 @@
+# The Python modules the build runs with (README, "Build from source"), installed by setup.sh into .relink/venv.
+# capstone below 6: version 6 renames the ARM64 API (CS_ARCH_ARM64, capstone.arm64) that nx2/lift.py uses.
+lz4>=4
+numpy>=1.26
+capstone>=5,<6
+unicorn>=2.1,<2.2
+zstandard>=0.22

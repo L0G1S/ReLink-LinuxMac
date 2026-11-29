@@ -632,6 +632,49 @@ void GetSystemInfo(SYSTEM_INFO *si) {
     si->lpMinimumApplicationAddress = (void *)0x10000;
     si->lpMaximumApplicationAddress = (void *)0x7FFFFFFEFFFFULL;
 }
+/* (Linux) what the renderer's memory checks read on Windows (gpu/vk/vk_draw.cpp: no pipelines or programs made ahead with
+   less than 3 GB of commit left). Linux overcommits by default, so the free commit is what can be had before the OOM killer
+   steps in: MemAvailable and the free swap. With strict overcommit (mode 2) the kernel keeps a commit limit as Windows does */
+BOOL GlobalMemoryStatusEx(MEMORYSTATUSEX *ms) {
+    if (!ms) return FALSE;
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return FALSE;
+    unsigned long long total = 0, avail = 0, swap_total = 0, swap_free = 0, limit = 0, committed = 0, v;
+    int have = 0;
+    char line[256], key[64];
+    while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, "%63[^:]: %llu", key, &v) != 2) continue;
+        v <<= 10;   /* (kB) */
+        if (!strcmp(key, "MemTotal")) total = v, have |= 1;
+        else if (!strcmp(key, "MemAvailable")) avail = v, have |= 2;
+        else if (!strcmp(key, "SwapTotal")) swap_total = v;
+        else if (!strcmp(key, "SwapFree")) swap_free = v;
+        else if (!strcmp(key, "CommitLimit")) limit = v;
+        else if (!strcmp(key, "Committed_AS")) committed = v;
+    }
+    fclose(f);
+    if (have != 3 || !total) return FALSE;
+    int mode = 0;
+    if ((f = fopen("/proc/sys/vm/overcommit_memory", "r"))) {
+        if (fscanf(f, "%d", &mode) != 1) mode = 0;
+        fclose(f);
+    }
+    const DWORD length = ms->dwLength;
+    memset(ms, 0, sizeof *ms);
+    ms->dwLength = length;
+    ms->ullTotalPhys = total, ms->ullAvailPhys = avail;
+    ms->dwMemoryLoad = (DWORD)((total - (avail < total ? avail : total)) * 100 / total);
+    if (mode == 2 && limit) {
+        ms->ullTotalPageFile = limit;
+        ms->ullAvailPageFile = limit > committed ? limit - committed : 0;
+    } else {
+        ms->ullTotalPageFile = total + swap_total;
+        ms->ullAvailPageFile = avail + swap_free;
+        if (ms->ullAvailPageFile > ms->ullTotalPageFile) ms->ullAvailPageFile = ms->ullTotalPageFile;
+    }
+    ms->ullTotalVirtual = ms->ullAvailVirtual = 0x7FFFFFFEFFFFULL - 0x10000;   /* (the user address space, as GetSystemInfo says) */
+    return TRUE;
+}
 void OutputDebugStringA(LPCSTR s) { fputs(s, stderr); }
 
 /* ---- memory ---- */

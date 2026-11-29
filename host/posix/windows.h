@@ -302,6 +302,16 @@ typedef struct {
 } SYSTEM_INFO;
 void GetSystemInfo(SYSTEM_INFO *si);
 
+/* the system's memory as Windows reports it (win32_posix.c: from /proc/meminfo). The "page file" is Windows' commit: RAM and
+   swap here, its free part what the kernel can still hand out (MemAvailable + SwapFree; under vm.overcommit_memory=2 the
+   kernel's own CommitLimit less Committed_AS) */
+typedef struct {
+    DWORD dwLength, dwMemoryLoad;
+    DWORDLONG ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual,
+        ullAvailExtendedVirtual;
+} MEMORYSTATUSEX, *LPMEMORYSTATUSEX;
+BOOL GlobalMemoryStatusEx(MEMORYSTATUSEX *ms);
+
 /* ---- strings ---- */
 #define CP_ACP 0
 #define CP_UTF8 65001
