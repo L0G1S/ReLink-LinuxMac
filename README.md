@@ -89,18 +89,21 @@ next time.
 ### Updating
 
 `git pull`, then `./setup.sh --update`: the game is built again in the same folder, from the game files the folder keeps,
-so your `.nup` is not needed again. Saves (`user`), settings and mods are kept.
+so your `.nup` is not needed again. Saves, settings and mods are kept.
 
 ### Where the files go
 
-- **The game:** the folder you chose (`~/Games/ReLink` by default), with its saves, settings, logs and caches. Your copy
-  of the game is never changed.
+- **The game:** the folder you chose (`~/Games/ReLink` by default), with its settings, logs and caches. Your copy of the
+  game is never changed.
+- **Your saves:** `~/.local/share/relink` (`$XDG_DATA_HOME/relink`), outside the game folder, so a game folder built
+  again, or a new one, finds them. A `user` folder left in a game folder by an older build is moved there at the next start.
 - **The checkout:** `.relink/` (the Python environment, the downloads, the headers and your choices) and `work/` (the
   play profile).
 - **The build files:** `~/.cache/relink-builder`. They are deleted once the game is ready, except the compiled objects
   and the translated code, kept for the next update (about 850 MB).
 - **The menu entry:** `~/.local/share/applications/project-relink.desktop`.
-- **To uninstall:** delete the game folder, `~/.cache/relink-builder`, the menu entry and the checkout.
+- **To uninstall:** delete the game folder, `~/.cache/relink-builder`, the menu entry and the checkout. Your saves stay
+  in `~/.local/share/relink` until you delete that too.
 
 ## Settings
 
