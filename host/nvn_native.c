@@ -872,7 +872,21 @@ static DWORD WINAPI wts_rearm(void *p) {   /* (every 2 ms: the pages a write mad
     return 0;
 }
 /* (also for other debugging hooks: nn_image_debug.c) the pages of [data, data + size) watched as above */
+/* (the watch protects and gives back 4 KB pages: on larger host pages (Apple Silicon's 16 KB, some ARM Linux's 16 or 64 KB)
+   a write to a watched page's neighbour would fault outside the watch and stop the game. Said once, then off) */
+static int watch_pages_ok(void) {
+    static int ok = -1;
+    if (ok < 0) {
+        SYSTEM_INFO si;
+        GetSystemInfo(&si);
+        ok = si.dwPageSize <= 4096;
+        if (!ok) hos_log("nvn: guest write watches need 4 KB host pages (this system's are %lu KB): off",
+                         (unsigned long)(si.dwPageSize >> 10));
+    }
+    return ok;
+}
 void hos_watch_guest_writes(const uint8_t *data, uint64_t size) {
+    if (!watch_pages_ok()) return;
     const uintptr_t lo = (uintptr_t)data & ~(uintptr_t)4095, hi = ((uintptr_t)data + size + 4095) & ~(uintptr_t)4095;
     for (int i = 0; i < wts_n; i++) if (wts_lo[i] == lo) return;
     if (wts_n >= 16) return;
@@ -891,7 +905,7 @@ static void watch_texels_source(const nvn_tex *t, const uint8_t *data, uint64_t 
     static int on = -1;
     static unsigned want_w, want_h;   /* RX_NVN_WATCH_TEXELS_SRC=<width>x<height>: only uploads into textures that size */
     if (on < 0) on = getenv("RX_NVN_WATCH_TEXELS_SRC") && sscanf(getenv("RX_NVN_WATCH_TEXELS_SRC"), "%ux%u", &want_w, &want_h) == 2;
-    if (!on || t->d.width != want_w || t->d.height != want_h || size < 4096 || wts_n >= 16) return;
+    if (!on || t->d.width != want_w || t->d.height != want_h || size < 4096 || wts_n >= 16 || !watch_pages_ok()) return;
     const uintptr_t lo = ((uintptr_t)data + 4095) & ~(uintptr_t)4095, hi = ((uintptr_t)data + size) & ~(uintptr_t)4095;
     if (hi <= lo) return;
     for (int i = 0; i < wts_n; i++) if (wts_lo[i] == lo) return;

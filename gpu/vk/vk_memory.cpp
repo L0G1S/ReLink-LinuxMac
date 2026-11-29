@@ -3059,7 +3059,18 @@ int64_t wb_lazy_period() {   // (RX_VK_WB_LAZY_FRAMES=<n>: a page put off is wri
 // and the page is given back until it is put off again. A READ is the case the write-back put off gets wrong: the CPU saw
 // guest memory without the GPU's words. Not for playing: a system call handed such a page fails instead of faulting.
 bool wb_guard_on() {
-    static const bool on = wb_lazy_on() && getenv("RX_VK_WB_GUARD") && atoi(getenv("RX_VK_WB_GUARD")) != 0;
+    static const bool on = [] {
+        if (!(wb_lazy_on() && getenv("RX_VK_WB_GUARD") && atoi(getenv("RX_VK_WB_GUARD")) != 0)) return false;
+        // (it protects and gives back 4 KB guest pages one at a time: on larger host pages (Apple Silicon's 16 KB, some ARM
+        // Linux's 16 or 64 KB) a page's neighbours would be blocked with it, and their touches stop the game)
+        SYSTEM_INFO si;
+        GetSystemInfo(&si);
+        if (si.dwPageSize > 4096) {
+            logf("vk: RX_VK_WB_GUARD needs 4 KB host pages (this system's are %lu KB): off", (unsigned long)(si.dwPageSize >> 10));
+            return false;
+        }
+        return true;
+    }();
     return on;
 }
 struct WbGuardPool {

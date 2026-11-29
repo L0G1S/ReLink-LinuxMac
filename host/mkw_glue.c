@@ -31,7 +31,17 @@ static void commit_marks(uint64_t lo, uint64_t hi) {
     if (!step) return;
     DWORD old;
     for (uint64_t a = (lo + step - 1) / step * step; a + 4096 <= hi; a += step)
+#ifdef _WIN32
         VirtualProtect(GP(a), 4096, PAGE_EXECUTE_READWRITE, &old);
+#else
+        /* (a system that refuses writable and executable pages, macOS on Apple Silicon (W^X): no marks from then on. They
+           are for Windows' VirtualQuery walks, which the POSIX window does not make) */
+        if (!VirtualProtect(GP(a), 4096, PAGE_EXECUTE_READWRITE, &old)) {
+            hos_log("mem: commit marks off: this system refuses writable and executable pages");
+            step = 0;
+            return;
+        }
+#endif
 }
 static void commit_failed(uint64_t lo, uint64_t bytes);
 void hos_commit(uint64_t addr, uint64_t size) {
