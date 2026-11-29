@@ -29,7 +29,7 @@ VK_LIB = "relink_vk.dylib" if MACOS else "relink_vk.so"
 
 # (game-free and Linux-ready: each runs as `python -I -B nx2/<name>.py`. The others need the game's files (--romfs, an exefs),
 # a Windows fixture (windows.h, relink_game.dll) or a developer's own tools)
-TESTS = ["test_cbuf_table_extent", "test_direct_ub_snapshot", "test_dump_ssbo_read", "test_exefs_mods", "test_group_marks",
+TESTS = ["test_cbuf_table_extent", "test_darwin_posix", "test_direct_ub_snapshot", "test_dump_ssbo_read", "test_exefs_mods", "test_group_marks",
          "test_mapped_memory_info", "test_mem_gate", "test_mesh_dynamic_state", "test_nup_codec", "test_nup_listing",
          "test_nup_paths", "test_nup_read_name", "test_nup_verify", "test_pgo_rt_linux", "test_radv_submit_thread",
          "test_romfs_version", "test_step_cuts", "test_step_rate", "test_timeline_modes", "test_version",

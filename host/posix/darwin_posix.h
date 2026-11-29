@@ -59,6 +59,63 @@ static long futex(volatile uint32_t *a, int op, uint32_t v, const struct timespe
     return r < 0 ? -1 : 0;
 }
 
+/* Fibers on arm64 (AAPCS64): a switch keeps what a call must keep, x19-x30 and d8-d15, and FPCR (a fiber's own, as
+   Windows keeps the FP state with FIBER_FLAG_FLOAT_SWITCH), on the stack being left; that stack's pointer goes into
+   *from. x18 is the platform's and is left alone. A new fiber's stack starts as a switch's frame whose x30 is the
+   trampoline, which calls entry(x19, x20) */
+#define FIBER_FRAME 176
+__attribute__((naked)) static void darwin_fiber_swap(void **from, void *to) {
+    __asm__ volatile(
+        "sub sp, sp, #176\n\t"
+        "stp x19, x20, [sp, #0]\n\t"
+        "stp x21, x22, [sp, #16]\n\t"
+        "stp x23, x24, [sp, #32]\n\t"
+        "stp x25, x26, [sp, #48]\n\t"
+        "stp x27, x28, [sp, #64]\n\t"
+        "stp x29, x30, [sp, #80]\n\t"
+        "stp d8, d9, [sp, #96]\n\t"
+        "stp d10, d11, [sp, #112]\n\t"
+        "stp d12, d13, [sp, #128]\n\t"
+        "stp d14, d15, [sp, #144]\n\t"
+        "mrs x9, fpcr\n\t"
+        "str x9, [sp, #160]\n\t"
+        "mov x9, sp\n\t"
+        "str x9, [x0]\n\t"
+        "mov sp, x1\n\t"
+        "ldr x9, [sp, #160]\n\t"
+        "msr fpcr, x9\n\t"
+        "ldp x19, x20, [sp, #0]\n\t"
+        "ldp x21, x22, [sp, #16]\n\t"
+        "ldp x23, x24, [sp, #32]\n\t"
+        "ldp x25, x26, [sp, #48]\n\t"
+        "ldp x27, x28, [sp, #64]\n\t"
+        "ldp x29, x30, [sp, #80]\n\t"
+        "ldp d8, d9, [sp, #96]\n\t"
+        "ldp d10, d11, [sp, #112]\n\t"
+        "ldp d12, d13, [sp, #128]\n\t"
+        "ldp d14, d15, [sp, #144]\n\t"
+        "add sp, sp, #176\n\t"
+        "ret\n\t");
+}
+__attribute__((naked, noreturn)) static void darwin_fiber_trampoline(void) {
+    __asm__ volatile(
+        "mov w0, w19\n\t"
+        "mov w1, w20\n\t"
+        "blr x21\n\t"
+        "brk #1\n\t");   /* (entry does not return: a fiber that ends ends its thread) */
+}
+/* a new fiber's first frame at the top of its stack; the stack pointer its first switch takes */
+static void *darwin_fiber_stack(void *stack, size_t size, void (*entry)(unsigned, unsigned), unsigned a0, unsigned a1) {
+    uint64_t *frame = (uint64_t *)((((uintptr_t)stack + size) & ~(uintptr_t)15) - FIBER_FRAME);
+    memset(frame, 0, FIBER_FRAME);
+    frame[0] = a0, frame[1] = a1, frame[2] = (uint64_t)(uintptr_t)entry;   /* (x19, x20, x21) */
+    frame[11] = (uint64_t)(uintptr_t)darwin_fiber_trampoline;             /* (x30; x29 0: the end of a backtrace) */
+    uint64_t fpcr;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+    frame[20] = fpcr;   /* (the creating thread's, until hos_fpcr_sync sets the fiber's) */
+    return frame;
+}
+
 static pid_t thread_id(void) {
     uint64_t id = 0;
     pthread_threadid_np(NULL, &id);

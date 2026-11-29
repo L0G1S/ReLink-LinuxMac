@@ -586,7 +586,11 @@ DWORD WaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD ms) {
 
 /* ---- fibers ---- */
 typedef struct {
+#ifdef __APPLE__
+    void *sp;   /* (where darwin_fiber_swap left it: darwin_posix.h) */
+#else
     ucontext_t uc;
+#endif
     void *param, *stack;
     size_t stack_size;
     LPFIBER_START_ROUTINE fn;
@@ -622,12 +626,19 @@ void *CreateFiberEx(SIZE_T commit, SIZE_T reserve, DWORD flags, LPFIBER_START_RO
     mprotect(stack, 4096, PROT_NONE);   /* (a guard page at the bottom) */
     Fiber *f = (Fiber *)calloc(1, sizeof *f);
     f->param = param, f->fn = fn, f->stack = stack, f->stack_size = size;
+#ifdef __APPLE__
+    /* (not makecontext: Darwin's clears the whole stack first, 64 MB of a guest fiber's, and swapcontext makes a system call
+       for the signal mask at every switch) */
+    const uint64_t p = (uint64_t)(uintptr_t)f;
+    f->sp = darwin_fiber_stack(stack, size, fiber_start, (unsigned)p, (unsigned)(p >> 32));
+#else
     getcontext(&f->uc);
     f->uc.uc_stack.ss_sp = stack;
     f->uc.uc_stack.ss_size = size;
     f->uc.uc_link = NULL;
     const uint64_t p = (uint64_t)(uintptr_t)f;
     makecontext(&f->uc, (void (*)(void))fiber_start, 2, (unsigned)p, (unsigned)(p >> 32));
+#endif
     return f;
 }
 void *CreateFiber(SIZE_T stack, LPFIBER_START_ROUTINE fn, void *param) { return CreateFiberEx(stack, stack, 0, fn, param); }
@@ -635,7 +646,11 @@ void SwitchToFiber(void *to) {
     Fiber *from = cur_fiber;
     if (!from || from == to) return;
     cur_fiber = (Fiber *)to;
+#ifdef __APPLE__
+    darwin_fiber_swap(&from->sp, ((Fiber *)to)->sp);
+#else
     swapcontext(&from->uc, &((Fiber *)to)->uc);
+#endif
 }
 void DeleteFiber(void *p) {
     Fiber *f = (Fiber *)p;
