@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-AGENT = "relink-linuxmac-setup"
+AGENT = "python-urllib"
 CPM_KEEP = ("vulkanheaders", "spirv-headers", "vulkanmemoryallocator")
 
 
