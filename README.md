@@ -210,6 +210,11 @@ podman run --rm -v "$PWD:/src:ro" docker.io/library/ubuntu:24.04 bash -c 'mkdir 
   cd /build && ./setup.sh --selftest --yes'
 ```
 
+Before phase 3, `.relink/venv/bin/python -I scripts/linux/vk_probe.py` (in a desktop session: it opens a small window)
+shows what your Vulkan gives the renderer without the game: the devices it would pick from, the window's surface
+formats, colour spaces and present modes, a swapchain presenting frames, and host memory imported as the game's
+memory is. It writes `.relink/vk-probe/vk-probe.txt`; it is not part of `--selftest`, which runs without a display.
+
 ### Tracker
 
 ✅ passed · ⚠️ passed with a known gap · 🟡 in progress · ❌ failing · ⬜ not tested yet
@@ -287,10 +292,19 @@ reporting too: it fills a cell of the tracker.
 ## macOS
 
 In progress on the `macos` branch, in this repository rather than another fork: it builds on the same POSIX layer
-(`host/posix`) and the same build scripts, for Apple Silicon (ARM64). So far the Vulkan back end builds and links
-there; the host layer, the full build and `setup.sh`'s macOS path come next. Its hard parts are known: neither Vulkan
-driver on macOS (KosmicKrisp first, then MoltenVK) has mesh shaders, so the game takes its slower fallback; the build
-assumes x86-64 in places; and Apple Silicon's 16 KB memory pages meet memory code written for 4 KB.
+(`host/posix`) and the same build scripts, for Apple Silicon (ARM64), macOS 14.4 or newer (26 or newer for the
+KosmicKrisp Vulkan driver). So far phase 1 passes on a Mac: `./setup.sh --selftest` installs what the build needs with
+[Homebrew](https://brew.sh) (it runs on Homebrew's bash, macOS's being too old), builds the Vulkan back end
+(`relink_vk.dylib`) and the host layer, and runs the game-free tests. `scripts/linux/vk_probe.py` opens a window on
+KosmicKrisp and presents through it. The game's own build and first start come next.
+
+- **Vulkan:** an installed Vulkan loader and KosmicKrisp driver are used as they are (LunarG's Vulkan SDK puts both in
+  `/usr/local`); without them `setup.sh` installs Homebrew's `vulkan-loader`, `mesa` (KosmicKrisp) and `vulkan-tools`.
+  MoltenVK is hidden from the game for now (it is a portability driver), so KosmicKrisp is the one it draws with.
+- **Its hard parts:** neither Mac driver has mesh shaders, so the game takes its slower fallback; and Apple Silicon's
+  16 KB memory pages meet memory code written for 4 KB.
+- **Memory:** the build starts compilers only as the free memory allows. On an 8 GB Mac a full build takes hours;
+  `RELINK_MEM_RESERVE_GB=1.0` (default 1.5) lets a second compiler run more often.
 
 ## Black cliffs, blurry rocks, missing models, a slow adult Link: check your dump
 

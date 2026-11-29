@@ -48,3 +48,6 @@ ngx-sdk/
 launcher/bin/
 launcher/obj/
 launcher/setup/*.o
+
+# ---- macOS: Finder's folder settings ----
+.DS_Store
