@@ -8,7 +8,9 @@
       counts; a swapchain made, cleared frames presented with FIFO (and MAILBOX when there is one), the time between them.
    3. Host memory imported as the guest window would be (VK_EXT_external_memory_host): pieces of a 512 GB MAP_NORESERVE
       reservation at the guest base, touched or not, at the import alignment and 4 KB off it; the GPU filling one and
-      copying within it, the CPU reading and writing the same bytes; what a 256 MB untouched import costs the memory.
+      copying within it, the CPU reading and writing the same bytes; what a 256 MB untouched import costs the memory
+      (KosmicKrisp and MoltenVK: nothing until the pages are used; NVIDIA's Linux driver commits the whole import at once,
+      which the Linux game does not meet: its guest memory goes to the GPU as dma-bufs of the memfd).
 
    Options: --portability (the device list's second instance for the window and import too, so MoltenVK can be picked),
    --device <n> (that device, as RX_VK_DEVICE), --frames <n> (each present mode's, default 90), --no-window. */
@@ -150,7 +152,8 @@ static const char *type_name(VkPhysicalDeviceType t) {
 }
 static const char *mode_name(VkPresentModeKHR m) {
     static const char *n[] = {"IMMEDIATE", "MAILBOX", "FIFO", "FIFO_RELAXED"};
-    return (unsigned)m < 4 ? n[m] : m == 1000111000 ? "SHARED_DEMAND_REFRESH" : m == 1000111001 ? "SHARED_CONTINUOUS_REFRESH" : "?";
+    return (unsigned)m < 4 ? n[m] : m == 1000111000 ? "SHARED_DEMAND_REFRESH" : m == 1000111001 ? "SHARED_CONTINUOUS_REFRESH"
+         : m == 1000361000 ? "FIFO_LATEST_READY" : "?";
 }
 static const char *space_name(VkColorSpaceKHR c) {
     switch ((int)c) {
