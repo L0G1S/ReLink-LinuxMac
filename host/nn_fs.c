@@ -121,8 +121,13 @@ static const char *gstr(uint64_t a) { return a ? (const char *)GP(a) : ""; }
 static void make_dirs(const char *path) {   /* every parent of path */
     char tmp[MAX_PATH];
     snprintf(tmp, sizeof tmp, "%s", path);
+#ifdef _WIN32
     for (char *p = tmp + 3; *p; p++)
         if (*p == '\\') { *p = 0; CreateDirectoryA(tmp, NULL); *p = '\\'; }
+#else
+    for (char *p = tmp[0] ? tmp + 1 : tmp; *p; p++)
+        if (*p == '\\' || *p == '/') { const char c = *p; *p = 0; CreateDirectoryA(tmp, NULL); *p = c; }
+#endif
 }
 
 /* ---- handles: a FileHandle / DirectoryHandle is one pointer-sized value; ours are table indices + 1 ----------- */

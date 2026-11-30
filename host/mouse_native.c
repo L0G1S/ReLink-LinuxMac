@@ -64,6 +64,10 @@ static uint8_t *pages_in_use(uint64_t pages) {
         }
         free(info);
     } else
+#elif defined(__linux__)
+    if (mincore(GP(HOS_HEAP_BASE), (size_t)(pages * PAGE), use) == 0) {
+        for (uint64_t i = 0; i < pages; i++) use[i] &= 1;
+    } else
 #endif
         memset(use, 1, (size_t)pages);
     return use;
