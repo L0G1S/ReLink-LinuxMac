@@ -508,8 +508,10 @@ std::wstring wide(const fs::path& p) {
 #ifdef _WIN32
 constexpr const char* kRuntime = "nvngx_dlss.dll";   // (DLSS's runtime, as scripts/ngx_sdk.py fetches it)
 constexpr const fs::path::value_type* kRuntimeName = L"nvngx_dlss.dll";
+constexpr const char* kFgRuntime = "nvngx_dlssg.dll";
 constexpr const fs::path::value_type* kFgRuntimeName = L"nvngx_dlssg.dll";   // (DLSS Frame Generation's, Windows only)
 #else
+constexpr const char* kFgRuntime = "libnvidia-ngx-dlssg.so";
 constexpr const fs::path::value_type* kFgRuntimeName = "libnvidia-ngx-dlssg.so";
 constexpr const char* kRuntime = "libnvidia-ngx-dlss.so";
 constexpr const fs::path::value_type* kRuntimeName = "libnvidia-ngx-dlss.so";
@@ -539,8 +541,9 @@ void fg_caps(NVSDK_NGX_Parameter* caps, const std::vector<fs::path>& dirs) {
     else if (needs_driver)
         logf("vk: NVIDIA DLSS Frame Generation: needs NVIDIA's driver %u.%u or newer", major, minor);
     else
-        logf("vk: NVIDIA DLSS Frame Generation: not available here (%#x)%s", (unsigned)init,
-             runtime ? ": it needs an RTX 40 series GPU or later" : ": no " "nvngx_dlssg.dll beside DLSS's runtime");
+        logf("vk: NVIDIA DLSS Frame Generation: not available here (%#x)%s%s", (unsigned)init,
+             runtime ? ": it needs an RTX 40 series GPU or later" : ": no ",
+             runtime ? "" : (std::string(kFgRuntime) + " beside DLSS's runtime").c_str());
 }
 
 /// NGX on this device, once: false when DLSS cannot run here (the reason logged)

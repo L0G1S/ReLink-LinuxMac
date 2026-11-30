@@ -3697,7 +3697,8 @@ struct ScreenShot {
     uint64_t value = 0;
 };
 ScreenShot screen_shot;
-void screenshot_capture(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t sh, const int crop[4], uint64_t value) {
+void screenshot_capture(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t sh, const int crop[4], uint64_t value,
+                        bool raw_copy) {
     ScreenShot& s = screen_shot;
     if (s.pending) {
         if (completed() < s.value) return;
@@ -3713,7 +3714,12 @@ void screenshot_capture(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t 
     }
     if (!src || !sw || !sh || !menu_take_screenshot_request()) return;
     const bool cropped = crop && crop[2] > 0 && crop[3] > 0;
-    s.w = cropped ? (uint32_t)crop[2] : sw, s.h = cropped ? (uint32_t)crop[3] : sh;
+    const int x0 = cropped ? std::clamp(crop[0], 0, (int)sw) : 0;
+    const int y0 = cropped ? std::clamp(crop[1], 0, (int)sh) : 0;
+    const int x1 = cropped ? std::clamp(crop[0] + crop[2], x0, (int)sw) : (int)sw;
+    const int y1 = cropped ? std::clamp(crop[1] + crop[3], y0, (int)sh) : (int)sh;
+    if (x1 <= x0 || y1 <= y0) return;
+    s.w = (uint32_t)(x1 - x0), s.h = (uint32_t)(y1 - y0);
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ci.imageType = VK_IMAGE_TYPE_2D;
     s.hdr = hdr_output();   // (relink: the game's window textures hold PQ then: kept 10-bit, not truncated by the blit)
@@ -3734,7 +3740,20 @@ void screenshot_capture(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t 
         return;
     }
     image_barrier(cmd, s.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    blit_crop(cmd, src, sw, sh, cropped ? crop : nullptr, s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, s.w, s.h);
+    if (s.hdr && raw_copy) {
+        // (relink, HDR) src is an RGBA8 image whose backing memory holds the game's A2B10G10R10 PQ words (must_sample):
+        // vkCmdBlitImage would decode the bits as RGBA8 and scramble them into rainbow colours; vkCmdCopyImage copies the
+        // 32-bit size-compatible words raw, preserving the exact PQ bits for hdr10_to_rgba8
+        VkImageCopy copy{};
+        copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.srcOffset = {x0, y0, 0};
+        copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.dstOffset = {0, 0, 0};
+        copy.extent = {s.w, s.h, 1};
+        vkCmdCopyImage(cmd, src, VK_IMAGE_LAYOUT_GENERAL, s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    } else {
+        blit_crop(cmd, src, sw, sh, cropped ? crop : nullptr, s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, s.w, s.h);
+    }
     image_barrier(cmd, s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {s.w, s.h, 1}};
     vkCmdCopyImageToBuffer(cmd, s.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.buf, 1, &c);
@@ -3934,7 +3953,7 @@ void do_present(const nvn_tex* t, const int crop[4]) {
         // (relink, RX_VK_WB_LAZY) this frame's share of the write-backs that were put off: with this recording's own
         // (a thirtieth of the pages, ~3 MB), or RX_VK_WB_LAZY_OWN=1: in a recording of its own after it, below
         teleport_capture(r.cmd, src, sw, sh, crop, value);   // (relink: the Travel page's own pictures)
-        screenshot_capture(r.cmd, src, sw, sh, crop, value);   // (relink: F12)
+        screenshot_capture(r.cmd, src, sw, sh, crop, value, must_sample);   // (relink: F12)
         const bool wb_flush = memory_wb_pending();
         if (wb_flush && !memory_wb_flush_own()) memory_wb_flush_queue();
         memory_end_submission(r.cmd);
