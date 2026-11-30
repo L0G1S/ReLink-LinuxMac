@@ -224,7 +224,7 @@ podman run --rm -v "$PWD:/src:ro" docker.io/library/ubuntu:24.04 bash -c 'mkdir 
 | 2. Full build | ⚠️ Ubuntu 24.04 ᶜᵖ | ⚠️ Nobara 44 ᵖ | ✅ Arch ᶜ | ✅ macOS 27.2 |
 | 3. First start | ⬜ | ✅ Nobara 44 | ⬜ | ❌ macOS 27.2 |
 | 4. Play | ⬜ | 🟡 Nobara 44 | ⬜ | ⬜ |
-| 5. Extras | ⬜ | ⚠️ Nobara 44 | ⬜ | ⬜ |
+| 5. Extras | ⬜ | ✅ Nobara 44 | ⬜ | ⬜ |
 | 6. Automation | ⬜ | ⬜ | ⬜ | ⬜ |
 
 Phases 3 and 4 by GPU driver:
@@ -293,10 +293,10 @@ Phases 2 to 4 on Nobara 44, in a KDE Plasma (Wayland) session:
   - **RomFS and exefs mods:** `nx2/test_exefs_mods.py` (27/27 pass), build-time `.pchtxt` patching of `main` via
     `nx2/exefs_mods.py`, exact C/Python FNV-1a hash matching (`host/mods_exefs.c`), `-` disabled prefixes, and live
     RomFS file override (`Event/Movie/Dm_Title_0005.webm`) all verified.
-  - **HDR10 (`RX_VK_HDR=1`):** KDE Plasma 6 Wayland exposes `A2B10G10R10 / HDR10_ST2084_EXT`, the game switches into
-    native HDR10 (`QueryDisplayHdrStatus -> on`, 1000 nits, 203 nits paper white) at 60 fps, and tonemapped F12
-    screenshots work cleanly. Marked ⚠️ because this laptop's built-in eDP-1 panel is SDR-only (`HDR: incapable`), so
-    visual viewing on a physical HDR monitor is not yet tested.
+  - **HDR10 (`RX_VK_HDR=1`):** verified on KDE Plasma 6 Wayland with a hardware HDR + Wide Color Gamut display
+    (HDMI-A-1, 3440x1440@100Hz, scale 0.9): NVIDIA's Wayland WSI negotiates `wp_color_management_v1` with BT.2020
+    primaries (`primaries_named=6`) and ST 2084 PQ (`tf_named=11`), the game switches into native HDR10
+    (`QueryDisplayHdrStatus -> on`, 1000 nits, 203 nits paper white) at 60 fps, and tonemapped F12 screenshots are clean.
   - **`--update`:** verified (2 min 11 s incremental rebuild, shader cache preserved).
 
 The compilers and FFmpeg the rows were built with:
