@@ -219,8 +219,8 @@ podman run --rm -v "$PWD:/src:ro" docker.io/library/ubuntu:24.04 bash -c 'mkdir 
 
 | Phase | Ubuntu / Debian | Fedora / Nobara | Arch | macOS ᵐ |
 |---|---|---|---|---|
-| 0. Setup | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ | ✅ macOS 27.2 |
-| 1. Game-free build | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ | ✅ macOS 27.2 |
+| 0. Setup | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ, SteamOS 3.9.5 ᵈ | ✅ macOS 27.2 |
+| 1. Game-free build | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ, SteamOS 3.9.5 ᵈ | ✅ macOS 27.2 |
 | 2. Full build | ⚠️ Ubuntu 24.04 ᶜᵖ | ⚠️ Nobara 44 ᵖ | ✅ Arch ᶜ | ✅ macOS 27.2 |
 | 3. First start | ⬜ | 🟡 Nobara 44 | ⬜ | ❌ macOS 27.2 |
 | 4. Play | ⬜ | 🟡 Nobara 44 | ⬜ | ⬜ |
@@ -239,6 +239,12 @@ Checked on 2026-11-29, on a laptop with a Ryzen AI 9 365 (Radeon 880M) and an RT
 rootless podman container of that distribution, on the same laptop (no GPU inside, which phases 0 and 1 do not need).
 ᵖ: built without the play profile (see [Known gaps](#known-gaps)). ᵐ: on the `macos` branch, on a MacBook with an Apple
 A18 Pro (6 cores, 8 GB, 16 KB pages), macOS 27.2.1, with the KosmicKrisp Vulkan driver.
+
+ᵈ: on a Steam Deck (SteamOS 3.9.5, build 20261023.100), in a rootless podman Arch Linux container, not on SteamOS's own
+packages, at `a3d4d47` on 2026-11-29: clang 23.1.5, FFmpeg's libavcodec 63.24.100, Python 3.14.10, Mesa 26.3.1, the play
+profile readable. Setup found the GPU (`AMD Custom GPU 0405 (RADV VANGOGH)`) and warned about the memory (14 GB, 16 GB
+recommended); the self-test ended on *All passed* (23 tests passed, `test_mem_gate` skipped as Windows only). Phases 2
+and up have not been run on a Deck.
 
 **Full builds in containers (phase 2, ᶜ):** the whole game built from the tester's own `.nup` in a fresh Ubuntu 24.04 and a
 fresh Arch container, each with nothing but `./setup.sh --yes --nup <file>` (it installed every package itself), on the
