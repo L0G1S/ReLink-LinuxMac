@@ -222,7 +222,7 @@ podman run --rm -v "$PWD:/src:ro" docker.io/library/ubuntu:24.04 bash -c 'mkdir 
 | 0. Setup | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ, SteamOS 3.9.5 ᵈ | ✅ macOS 27.2 |
 | 1. Game-free build | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ, SteamOS 3.9.5 ᵈ | ✅ macOS 27.2 |
 | 2. Full build | ⚠️ Ubuntu 24.04 ᶜᵖ | ⚠️ Nobara 44 ᵖ | ✅ Arch ᶜ | ✅ macOS 27.2 |
-| 3. First start | ⬜ | 🟡 Nobara 44 | ⬜ | ❌ macOS 27.2 |
+| 3. First start | ⬜ | ✅ Nobara 44 | ⬜ | ❌ macOS 27.2 |
 | 4. Play | ⬜ | 🟡 Nobara 44 | ⬜ | ⬜ |
 | 5. Extras | ⬜ | ⬜ | ⬜ | ⬜ |
 | 6. Automation | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -231,7 +231,7 @@ Phases 3 and 4 by GPU driver:
 
 | Driver | X11 | Wayland |
 |---|---|---|
-| NVIDIA (proprietary) | 3 🟡 (warm start, fifo, 60 fps) | 3 🟡 · 4 🟡 (Nobara 44, KDE Plasma, RTX 5070, driver 620.70.06) |
+| NVIDIA (proprietary) | 3 ✅ (warm start 0.3 s, fifo, 60 fps) | 3 ✅ · 4 🟡 (Nobara 44, KDE Plasma, RTX 5070, driver 620.70.06; cold prep 456.4 s, warm 0.3 s) |
 | AMD (Mesa RADV) | 3 ✅ (Radeon 880M, Mesa 27.0.0-devel, 60 fps) | 3 ✅ (cold prep 409.8 s, warm 3.9 s, dma-bufs, 60 fps) |
 | Intel (Mesa ANV) | ⬜ | ⬜ |
 
@@ -272,11 +272,13 @@ Phases 2 to 4 on Nobara 44, in a KDE Plasma (Wayland) session:
   incremental `./setup.sh --update` (with `RELINK_KEEP_BUILD_FILES=1`) rebuilt in 2 min 11 s (12 s compiling) without
   invalidating the 7.4 GB shader cache.
 - **First start:**
-  - **NVIDIA RTX 5070 (driver 620.70.06):** selected over the Radeon 880M (mesh shaders, Auto output 2560x1440). Runs on
-    both Wayland (mailbox, 60 fps) and X11 (`SDL_VIDEO_DRIVER=x11`, fifo, 9.4 s warm start, 60 fps). Prepared 38,809
-    shader programs in 50.6 s (62 failed); clean window-close cancellation during cold prep verified (0.67 s, no
-    leftover `.warming` marker). Still marked in progress because the original cold prep was interrupted once before
-    completing, so an uninterrupted first-start prep on NVIDIA has not been timed end-to-end yet.
+  - **NVIDIA RTX 5070 (driver 620.70.06):** selected over the Radeon 880M (mesh shaders, Auto output 2560x1440). Full
+    uninterrupted cold first start from an empty game cache and empty NVIDIA GLCache completed under Wayland in 456.4 s
+    (38,809 shader programs in 294.4 s, 46,605 new, 62 failed, 10,337 stage libraries; 9,345 predicted pipelines in
+    92.7 s; 8,185 pipeline notes warmed in 66.9 s; 6.4 GiB `relink_programs.bin` + 970 MB GLCache). Subsequent warm
+    starts take 0.3 s (`precompile`: 1,295 compute pipelines in ~240 ms) and reach 60.0 fps on both Wayland (mailbox)
+    and X11 (`SDL_VIDEO_DRIVER=x11`, fifo). Clean window-close cancellation during cold prep also verified (0.67 s, no
+    leftover `.warming` marker).
   - **AMD Radeon 880M (RADV STRIX1, Mesa 27.0.0-devel, `RX_VK_DEVICE=0`):** full cold shader preparation completed to
     the end under Wayland in 409.8 s (38,809 programs, 131 failed, 10,099 stage libraries); warm start took 3.9 s. Zero-copy
     `/dev/udmabuf` pool imports work on memory type 5, and both Wayland and X11 reach 60.0 fps on the title screen.
