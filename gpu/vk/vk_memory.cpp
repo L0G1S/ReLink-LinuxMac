@@ -158,7 +158,7 @@ int dmabuf_memfd = -2, dmabuf_dev = -1, dmabuf_failures = 0;
 uint64_t dmabuf_limit = 0;
 
 /// The memory of guest [lo, lo + size) as an imported dma-buf; VK_NULL_HANDLE when udmabuf or the import refused it
-VkDeviceMemory dma_buf_memory(uint64_t lo, uint64_t size) {
+VkDeviceMemory dma_buf_memory(uint64_t lo, uint64_t size, uint32_t req_types = ~0u) {
     UdmabufCreate c{(uint32_t)dmabuf_memfd, 1 /* UDMABUF_FLAGS_CLOEXEC */, lo, size};
     const int fd = ioctl(dmabuf_dev, kUdmabufCreate, &c);
     if (fd < 0) {
@@ -166,24 +166,7 @@ VkDeviceMemory dma_buf_memory(uint64_t lo, uint64_t size) {
             logf("vk: guest %#llx..%#llx: no udmabuf (errno %d)", (unsigned long long)lo, (unsigned long long)(lo + size), errno);
         return VK_NULL_HANDLE;
     }
-    static uint32_t type = UINT32_MAX;   // (the same for every dma-buf of the window: asked once)
-    if (type == UINT32_MAX) {
-        VkMemoryFdPropertiesKHR fp{VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
-        if (vkGetMemoryFdPropertiesKHR(dev.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd, &fp) == VK_SUCCESS) {
-            for (uint32_t i = 0; i < dev.memory.memoryTypeCount && type == UINT32_MAX; i++)   // (host visible, coherent, first)
-                if ((fp.memoryTypeBits >> i & 1) &&
-                    (dev.memory.memoryTypes[i].propertyFlags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
-                        (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
-                    type = i;
-            for (uint32_t i = 0; i < dev.memory.memoryTypeCount && type == UINT32_MAX; i++)
-                if (fp.memoryTypeBits >> i & 1) type = i;
-        }
-        if (type == UINT32_MAX) {
-            close(fd);
-            if (dmabuf_failures++ < 8) logf("vk: a dma-buf of guest memory has no memory type");
-            return VK_NULL_HANDLE;
-        }
-    }
+    static uint32_t type = UINT32_MAX;   // (the same for every dma-buf of the window: found once, by trying the driver's types)
     VkImportMemoryFdInfoKHR im{VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR};
     im.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
     im.fd = fd;
@@ -193,8 +176,41 @@ VkDeviceMemory dma_buf_memory(uint64_t lo, uint64_t size) {
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.pNext = &im;
     ai.allocationSize = size;
-    ai.memoryTypeIndex = type;
     VkDeviceMemory memory = VK_NULL_HANDLE;
+    if (type == UINT32_MAX) {
+        VkMemoryFdPropertiesKHR fp{VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
+        VkResult last_err = VK_ERROR_UNKNOWN;
+        if (vkGetMemoryFdPropertiesKHR(dev.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd, &fp) == VK_SUCCESS) {
+            const uint32_t mask = fp.memoryTypeBits & req_types;
+            // (host-visible coherent first, as RADV wants; else any remaining allowed type: NVIDIA accepts its non-host-visible
+            // system memory type for foreign udmabufs and rejects host-visible with VK_ERROR_OUT_OF_DEVICE_MEMORY, while the CPU
+            // accesses the memfd mapping directly and never calls vkMapMemory on imported pools)
+            for (int pass = 0; pass < 2 && !memory; pass++) {
+                for (uint32_t i = 0; i < dev.memory.memoryTypeCount && !memory; i++) {
+                    if (!(mask >> i & 1)) continue;
+                    const bool hc = (dev.memory.memoryTypes[i].propertyFlags &
+                                     (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
+                                    (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                    if ((pass == 0) != hc) continue;
+                    ai.memoryTypeIndex = i;
+                    last_err = vkAllocateMemory(dev.device, &ai, nullptr, &memory);
+                    if (last_err == VK_SUCCESS) {
+                        type = i;
+                        logf("vk: dma-bufs use memory type %u (flags %#x)", type, (unsigned)dev.memory.memoryTypes[type].propertyFlags);
+                        return memory;
+                    }
+                    memory = VK_NULL_HANDLE;
+                }
+            }
+        }
+        close(fd);   // (failed import keeps the fd owned by the caller; none of the driver's types worked, so stop trying dma-bufs)
+        logf("vk: guest %#llx..%#llx: dma-buf import unsupported by this driver (VkResult %d): using host-pointer imports",
+             (unsigned long long)lo, (unsigned long long)(lo + size), (int)last_err);
+        if (dmabuf_dev >= 0) close(dmabuf_dev), dmabuf_dev = -1;
+        dmabuf_memfd = -1;
+        return VK_NULL_HANDLE;
+    }
+    ai.memoryTypeIndex = type;
     const VkResult r = vkAllocateMemory(dev.device, &ai, nullptr, &memory);
     if (r != VK_SUCCESS) {   // (the fd is the caller's again when the import fails)
         close(fd);
@@ -238,7 +254,7 @@ bool import_dma_buf_pieces(uint64_t lo, uint64_t hi, uint64_t piece, Pool& p) {
     std::vector<VkSparseMemoryBind> binds;
     for (uint64_t off = 0; off < req.size; off += piece) {
         const uint64_t n = std::min(piece, req.size - off);
-        const VkDeviceMemory m = dma_buf_memory(lo + off, n);
+        const VkDeviceMemory m = dma_buf_memory(lo + off, n, req.memoryTypeBits);
         if (!m) break;
         memories.push_back(m);
         binds.push_back({off, n, m, 0, 0});
@@ -319,7 +335,9 @@ bool import_dma_buf(uint64_t lo, uint64_t hi, Pool& p) {
         bi.usage = kUsage;
         VkBuffer buffer = VK_NULL_HANDLE;
         if (vkCreateBuffer(dev.device, &bi, nullptr, &buffer) != VK_SUCCESS) return false;
-        const VkDeviceMemory memory = dma_buf_memory(lo, hi - lo);
+        VkMemoryRequirements req{};
+        vkGetBufferMemoryRequirements(dev.device, buffer, &req);
+        const VkDeviceMemory memory = dma_buf_memory(lo, hi - lo, req.memoryTypeBits);
         if (!memory) {
             vkDestroyBuffer(dev.device, buffer, nullptr);
             return false;

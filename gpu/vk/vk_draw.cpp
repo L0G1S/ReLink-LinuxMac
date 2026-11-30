@@ -1612,6 +1612,7 @@ void state_list_prepare(void (*progress)(size_t done, size_t total)) {
         ub_thread_off();   // (a background thread: see ub_thread_off; the pipeline state list's builds raced the replay's updates)
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         for (;;) {
+            if (prepare_stopped()) return;
             const size_t i = next++;
             if (i >= want.size()) return;
             const StateRec& r = *want[i].r;
@@ -1631,12 +1632,14 @@ void state_list_prepare(void (*progress)(size_t done, size_t total)) {
     const unsigned cpus = std::max(1u, std::thread::hardware_concurrency());
     for (unsigned i = 0; i < prepare_threads(); i++) threads.emplace_back(worker);
     for (std::thread& t : threads) t.join();
+    if (prepare_stopped()) return;
     // then each pipeline, noted as a draw would note it
     std::unordered_set<uint64_t> keys;
     for (const Want& w : want)
         if (w.key) keys.insert(w.key);
     // (these keys only: the kept compute programs stay on disk for precompile_run, which builds their pipelines)
     program_cache_load_some(keys, [](Program& p) { ensure_layout(p); }, false);
+    if (prepare_stopped()) return;
     // the variants made by other textures (the seed's are for nothing bound): translated with the answers the game's gave
     std::vector<size_t> variant_of;   // (a record of each variant the cache lacks)
     size_t other_mode = 0;
@@ -1660,6 +1663,7 @@ void state_list_prepare(void (*progress)(size_t done, size_t total)) {
     const auto variant_worker = [&] {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         for (;;) {
+            if (prepare_stopped()) return;
             const size_t i = next++;
             if (i >= variant_of.size()) return;
             const StateRec& r = recs[variant_of[i]];
@@ -8699,7 +8703,7 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background) {
     // (relink) compute pipelines too, for the driver's own cache: built in play they stopped the game while the driver compiled
     // them, seconds each for the culling programs (53caac5f: 6.5 s, 41 s inlined), which looked like a hang
     const auto warm_compute = [&](Program& p) {
-        if (!warm_cs || taau_key(p.key)) return;
+        if (!warm_cs || taau_key(p.key) || prepare_stopped()) return;
         ensure_layout(p);
         VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -8738,10 +8742,10 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background) {
             }
             if (std::unique_ptr<Program> p = seed_program(i / 3, (int)(i % 3))) {
                 if (!p->failed) made++;
-                if (!p->failed && warm && !p->compute) {
+                if (!p->failed && warm && !p->compute && !prepare_stopped()) {
                     ensure_layout(*p);
                     Targets at{};
-                    for (int part = 1; part <= 2; part++)
+                    for (int part = 1; part <= 2 && !prepare_stopped(); part++)
                         if (const VkPipeline lib = build_graphics(*p, *blank, at, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, part)) {
                             vkDestroyPipeline(dev.device, lib, nullptr);
                             libs++;
@@ -8766,7 +8770,7 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background) {
         if (next.load() >= total + threads.size()) break;
     }
     for (std::thread& t : threads) t.join();
-    if (!background) state_list_prepare(nullptr);   // (in play it is too late for the precompile: an update's is state_list_run, before)
+    if (!background && !prepare_stopped()) state_list_prepare(nullptr);   // (in play it is too late for the precompile: an update's is state_list_run, before)
     if (!getenv("RX_VK_SEED_CHECK")) seed_close();
     if (prepare_stopped()) {   // (closed: what was made is in the program cache already, the rest is made at the next start)
         logf("vk: shader preparation stopped at %zu of %zu (the window was closed): the next start goes on from there", done.load(),
