@@ -231,8 +231,8 @@ Phases 3 and 4 by GPU driver:
 
 | Driver | X11 | Wayland |
 |---|---|---|
-| NVIDIA (proprietary) | ⬜ | 3 🟡 · 4 🟡 (Nobara 44, KDE Plasma, RTX 5070, driver 620.70.06) |
-| AMD (Mesa RADV) | ⬜ | ⬜ |
+| NVIDIA (proprietary) | 3 🟡 (warm start, fifo, 60 fps) | 3 🟡 · 4 🟡 (Nobara 44, KDE Plasma, RTX 5070, driver 620.70.06) |
+| AMD (Mesa RADV) | 3 ✅ (Radeon 880M, Mesa 27.0.0-devel, 60 fps) | 3 ✅ (cold prep 409.8 s, warm 3.9 s, dma-bufs, 60 fps) |
 | Intel (Mesa ANV) | ⬜ | ⬜ |
 
 Checked on 2026-11-29, on a laptop with a Ryzen AI 9 365 (Radeon 880M) and an RTX 5070, running Nobara 44. ᶜ: in a
@@ -268,17 +268,22 @@ install.
 
 Phases 2 to 4 on Nobara 44, in a KDE Plasma (Wayland) session:
 
-- **Build:** 35 min 26 s, of which 26 min 30 s compiling (20 compilers at once, 30 GB of RAM), with no file failing.
-- **First start:** the game took the RTX 5070 over the Radeon 880M (mesh shaders, mailbox presents), and the player
-  reports it loaded fine. Not a full pass yet: the first start was closed during its shader preparation, so the second
-  left out the driver's part, and a preparation run to its end has not been seen here. Nor has X11. It prepared 38,809
-  shader programs in 50.6 s, 62 of them failed (the log does not say which; to compare with an upstream log).
-- **Play so far:** the player reports that the game and a DualSense worked. From the log: two title movies opened, sound
-  was set up, the mouse camera was used, the DualSense connected through SDL and gave the motion controls, and the game
-  sent it weak vibration. 79 samples of 120 frames, of which 14 (about 28 seconds) have over 200 draws a frame: 57 fps
-  on average at the 60 fps cap, 32.8 at the lowest. That is too little to call a measured frame rate. Not shown by the
-  log and still to check: sound as heard, the keyboard, rumble and gyroscope as felt. Still to do: 30 minutes, an Xbox
-  pad, saving and loading, **F11** and **F12**.
+- **Build:** 35 min 26 s, of which 26 min 30 s compiling (20 compilers at once, 30 GB of RAM), with no file failing. An
+  incremental `./setup.sh --update` (with `RELINK_KEEP_BUILD_FILES=1`) rebuilt in 2 min 11 s (12 s compiling) without
+  invalidating the 7.4 GB shader cache.
+- **First start:**
+  - **NVIDIA RTX 5070 (driver 620.70.06):** selected over the Radeon 880M (mesh shaders, Auto output 2560x1440). Runs on
+    both Wayland (mailbox, 60 fps) and X11 (`SDL_VIDEO_DRIVER=x11`, fifo, 9.4 s warm start, 60 fps). Prepared 38,809
+    shader programs in 50.6 s (62 failed); clean window-close cancellation during cold prep verified (0.67 s, no
+    leftover `.warming` marker). Still marked in progress because the original cold prep was interrupted once before
+    completing, so an uninterrupted first-start prep on NVIDIA has not been timed end-to-end yet.
+  - **AMD Radeon 880M (RADV STRIX1, Mesa 27.0.0-devel, `RX_VK_DEVICE=0`):** full cold shader preparation completed to
+    the end under Wayland in 409.8 s (38,809 programs, 131 failed, 10,099 stage libraries); warm start took 3.9 s. Zero-copy
+    `/dev/udmabuf` pool imports work on memory type 5, and both Wayland and X11 reach 60.0 fps on the title screen.
+- **Play so far:** DualSense (SDL, gyroscope, vibration), PipeWire audio (`s16le 2ch 48000Hz`), FFmpeg AV1 title movies
+  (1920x1080 on `libavcodec`), Insert menu navigation, and 2560x1440 PNG screenshots are verified on Wayland. Still to
+  check interactively by hand: a full 30-minute play session with saving and loading, an Xbox pad, subjective audio,
+  keyboard/mouse/item-wheel feel, rumble/gyro feel, and physical **F11** / **F12** presses in play.
 
 The compilers and FFmpeg the rows were built with:
 
@@ -310,6 +315,19 @@ Fixed in this fork so far:
   or the kernel's own commit limit under strict overcommit).
 - `nx2/test_vk_linux_presentation.py` looked for the Linux FSR loader where it was before 0.7.9.3, and
   `nx2/test_pgo_rt_linux.py` for the end of the Linux link where it was before issue 177. Both pass again.
+- Linux hotkeys, input and display (`host/rx_backend.c`, `host/posix/display_sdl.c`, `host/hos_sdl.c`, `gpu/vk/vk_menu.cpp`,
+  `host/nn_applet.c`): wired `take_key_press` on POSIX so **F12** screenshots and menu key latching work; honored the
+  custom fullscreen hotkey (`HOS_OPT_KEY_FULLSCREEN`); added Scroll Lock, Mouse 4/5 (`VK_XBUTTON1`/`VK_XBUTTON2`), item
+  wheel mouse controls (`hos_wheel_mouse_open`/`hos_wheel_pointer`/`hos_mouse_wheel_take`), SDL video driver logging, and
+  screen-height detection (`GetSystemMetrics(SM_CYSCREEN)`) for Auto output resolution.
+- Linux Vulkan dma-buf fallback and clean prep cancellation (`gpu/vk/vk_memory.cpp`, `gpu/vk/vk_draw.cpp`): probe allowed
+  `/dev/udmabuf` memory types against `req.memoryTypeBits` and cleanly fall back once to `VK_EXT_external_memory_host` on
+  drivers that reject device-address udmabufs (NVIDIA 620.70.06) while keeping zero-copy dma-bufs on RADV; check
+  `prepare_stopped()` inside compute warming, graphics library building and `state_list_prepare` so closing during shader
+  preparation stops in under a second instead of hitting the 10 s timeout.
+- Linux memory and filesystem (`host/mouse_native.c`, `host/nn_fs.c`): use `mincore()` in `pages_in_use()` so native
+  mouse camera scanning checks only resident `memfd` pages instead of faulting the entire 6.9 GB heap; split on both `/`
+  and `\` in `make_dirs()`.
 
 ### Reporting a result
 
