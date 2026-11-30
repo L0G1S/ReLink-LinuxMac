@@ -153,15 +153,15 @@ static const char *host_mic_name(int index) {
     return hos_mic_name(index);
 }
 
-#ifdef _WIN32
 static unsigned char menu_key_press[256];
 void hos_vk_note_key_press(unsigned key) {
     if (key < sizeof menu_key_press) __atomic_store_n(&menu_key_press[key], 1, __ATOMIC_RELAXED);
 }
 /* (relink, issue 3) With MKWVK_KEY_HELD added to the key code, the same call answers another question: whether that key is
-   down now (hos_key_down: Windows' state of the keyboard or, on a PC where it says nothing, the window's own key messages).
-   The Insert menu asks it for the key a control is given. A question of its own in the host's table would change vk_api.h,
-   which is part of the program cache's stamp: every player's 7 GB of prepared shaders made again for one more function. */
+   down now (hos_key_down: Windows' state of the keyboard or, on a PC where it says nothing, the window's own key messages;
+   on Linux, display_sdl.c's table). The Insert menu asks it for the key a control is given. A question of its own in the
+   host's table would change vk_api.h, which is part of the program cache's stamp: every player's 7 GB of prepared shaders
+   made again for one more function. */
 #define MKWVK_KEY_HELD 0x10000
 int hos_vk_take_key_press(int key) {
     if (key & MKWVK_KEY_HELD) return hos_key_down(key & 0xFF);
@@ -169,9 +169,6 @@ int hos_vk_take_key_press(int key) {
            __atomic_exchange_n(&menu_key_press[key], 0, __ATOMIC_RELAXED);
 }
 #define host_take_key_press hos_vk_take_key_press
-#else
-#define host_take_key_press NULL
-#endif
 
 /* (relink) the game's freed address space inside [lo, hi), decommitted (hos_mem.c): the back end's ranges no import holds */
 uint64_t hos_region_release_gaps(uint64_t lo, uint64_t hi);

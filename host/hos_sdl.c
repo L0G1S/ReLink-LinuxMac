@@ -15,7 +15,8 @@ static struct {
     /* window */
     void *CreateWindow, *SetWindowPosition, *SetWindowFullscreen, *SetRelativeMouseMode, *GetPrimaryDisplay,
         *GetDesktopDisplayMode, *Vulkan_CreateSurface, *PixelSize, *GetKeyboardState, *GetMouseState, *WaitEventTimeout,
-        *PollEvent, *GetWindowSize, *LoadPNG, *SetWindowIcon, *DestroySurface;
+        *PollEvent, *GetWindowSize, *LoadPNG, *SetWindowIcon, *DestroySurface, *GetCurrentVideoDriver,
+        *WarpMouseInWindow, *ShowCursor, *HideCursor;
     /* sound */
     void *OpenAudioDevice, *PauseAudioDevice, *OpenAudioDeviceStream, *ResumeAudioStreamDevice, *PutAudioStreamData;
     /* controllers */
@@ -63,7 +64,11 @@ static int get_all(HMODULE m, int three) {
     *(FARPROC *)&f.PadHasSensor = GetProcAddress(m, three ? "SDL_GamepadHasSensor" : "SDL_GameControllerHasSensor");
     *(FARPROC *)&f.PadSensorEnable = GetProcAddress(m, three ? "SDL_SetGamepadSensorEnabled" : "SDL_GameControllerSetSensorEnabled");
     *(FARPROC *)&f.PadSensorData = GetProcAddress(m, three ? "SDL_GetGamepadSensorData" : "SDL_GameControllerGetSensorData");
+    *(FARPROC *)&f.GetCurrentVideoDriver = GetProcAddress(m, "SDL_GetCurrentVideoDriver");
+    *(FARPROC *)&f.WarpMouseInWindow = GetProcAddress(m, "SDL_WarpMouseInWindow");
+    *(FARPROC *)&f.ShowCursor = GetProcAddress(m, "SDL_ShowCursor");
     if (three) {
+        *(FARPROC *)&f.HideCursor = GetProcAddress(m, "SDL_HideCursor");
         GET(SetWindowPosition, "SDL_SetWindowPosition");
         GET(GetPrimaryDisplay, "SDL_GetPrimaryDisplay");
         GET(OpenAudioDeviceStream, "SDL_OpenAudioDeviceStream");
@@ -200,6 +205,24 @@ uint32_t hos_sdl_mouse_buttons(void) {
 void hos_sdl_window_size(void *window, int *width, int *height) {
     if (version == 3) CALL(_Bool (*)(void *, int *, int *), GetWindowSize)(window, width, height);
     else CALL(void (*)(void *, int *, int *), GetWindowSize)(window, width, height);
+}
+const char *hos_sdl_video_driver(void) {
+    const char *d = version && f.GetCurrentVideoDriver ? CALL(const char *(*)(void), GetCurrentVideoDriver)() : NULL;
+    return d ? d : "unknown";
+}
+void hos_sdl_warp_mouse(void *window, float x, float y) {
+    if (!version || !window || !f.WarpMouseInWindow) return;
+    if (version == 3) CALL(void (*)(void *, float, float), WarpMouseInWindow)(window, x, y);
+    else CALL(void (*)(void *, int, int), WarpMouseInWindow)(window, (int)x, (int)y);
+}
+void hos_sdl_show_cursor(int show) {
+    if (!version) return;
+    if (version == 3) {
+        if (show && f.ShowCursor) CALL(_Bool (*)(void), ShowCursor)();
+        else if (!show && f.HideCursor) CALL(_Bool (*)(void), HideCursor)();
+    } else if (f.ShowCursor) {
+        CALL(int (*)(int), ShowCursor)(show ? 1 : 0);
+    }
 }
 
 /* ---- events ---- */

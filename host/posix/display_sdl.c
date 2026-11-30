@@ -69,6 +69,57 @@ int hos_mouse_pointer(MkwVkPointer *out) {
 static uint32_t sdl_button_bit(int b) { return b == 1 ? HOS_MOUSE_LEFT : b == 3 ? HOS_MOUSE_RIGHT : b == 2 ? HOS_MOUSE_MIDDLE : 0; }
 
 /* ---- keys: SDL's scancodes (USB HID usages) as Windows' virtual keys ---- */
+static int scancode_to_vk(int sc) {
+    if (sc >= 4 && sc <= 29) return 'A' + (sc - 4);
+    if (sc >= 30 && sc <= 38) return '1' + (sc - 30);
+    if (sc >= 58 && sc <= 69) return VK_F1 + (sc - 58);
+    if (sc >= 89 && sc <= 97) return VK_NUMPAD0 + 1 + (sc - 89);
+    switch (sc) {
+    case 39: return '0';
+    case 40: case 88: return VK_RETURN;
+    case 41: return VK_ESCAPE;
+    case 42: return VK_BACK;
+    case 43: return VK_TAB;
+    case 44: return VK_SPACE;
+    case 45: return VK_OEM_MINUS;
+    case 46: return VK_OEM_PLUS;
+    case 47: return VK_OEM_4;
+    case 48: return VK_OEM_6;
+    case 49: return VK_OEM_5;
+    case 51: return VK_OEM_1;
+    case 52: return VK_OEM_7;
+    case 53: return VK_OEM_3;
+    case 54: return VK_OEM_COMMA;
+    case 55: return VK_OEM_PERIOD;
+    case 56: return VK_OEM_2;
+    case 57: return VK_CAPITAL;
+    case 71: return VK_SCROLL;
+    case 72: return VK_PAUSE;
+    case 73: return VK_INSERT;
+    case 74: return VK_HOME;
+    case 75: return VK_PRIOR;
+    case 76: return VK_DELETE;
+    case 77: return VK_END;
+    case 78: return VK_NEXT;
+    case 79: return VK_RIGHT;
+    case 80: return VK_LEFT;
+    case 81: return VK_DOWN;
+    case 82: return VK_UP;
+    case 84: return VK_DIVIDE;
+    case 85: return VK_MULTIPLY;
+    case 86: return VK_SUBTRACT;
+    case 87: return VK_ADD;
+    case 98: return VK_NUMPAD0;
+    case 99: return VK_DECIMAL;
+    case 224: return VK_LCONTROL;
+    case 225: return VK_LSHIFT;
+    case 226: return VK_LMENU;
+    case 228: return VK_RCONTROL;
+    case 229: return VK_RSHIFT;
+    case 230: return VK_RMENU;
+    default: return 0;
+    }
+}
 static void keys_update(void) {
     int n = 0;
     const uint8_t *k = hos_sdl_keys(&n);
@@ -84,7 +135,7 @@ static void keys_update(void) {
         v[VK_OEM_COMMA] = K(54), v[VK_OEM_PERIOD] = K(55), v[VK_OEM_2] = K(56), v[VK_CAPITAL] = K(57);
         v[VK_OEM_4] = K(47), v[VK_OEM_6] = K(48), v[VK_OEM_5] = K(49), v[VK_OEM_7] = K(52);   /* ([ ] \ ') */
         for (int i = 0; i < 12; i++) v[VK_F1 + i] = K(58 + i);
-        v[VK_PAUSE] = K(72), v[VK_INSERT] = K(73), v[VK_HOME] = K(74), v[VK_PRIOR] = K(75), v[VK_DELETE] = K(76);
+        v[VK_SCROLL] = K(71), v[VK_PAUSE] = K(72), v[VK_INSERT] = K(73), v[VK_HOME] = K(74), v[VK_PRIOR] = K(75), v[VK_DELETE] = K(76);
         v[VK_END] = K(77), v[VK_NEXT] = K(78), v[VK_RIGHT] = K(79), v[VK_LEFT] = K(80), v[VK_DOWN] = K(81), v[VK_UP] = K(82);
         v[VK_DIVIDE] = K(84), v[VK_MULTIPLY] = K(85), v[VK_SUBTRACT] = K(86), v[VK_ADD] = K(87);
         for (int i = 0; i < 9; i++) v[VK_NUMPAD0 + 1 + i] = K(89 + i);
@@ -97,6 +148,7 @@ static void keys_update(void) {
         v[VK_MENU] = v[VK_LMENU] || v[VK_RMENU];
         const uint32_t b = hos_sdl_mouse_buttons();
         v[VK_LBUTTON] = (b & 1) != 0, v[VK_MBUTTON] = (b & 2) != 0, v[VK_RBUTTON] = (b & 4) != 0;
+        v[VK_XBUTTON1] = (b & 8) != 0, v[VK_XBUTTON2] = (b & 16) != 0;
     }
     for (int i = 0; i < 256; i++) hos_posix_keys[i] = v[i];
 }
@@ -149,17 +201,53 @@ void hos_renderer_wait(void) {
 static volatile int start_asked;
 static volatile int fullscreen_asked = -1;   /* (the Insert menu's row, from the renderer's thread: applied on this one) */
 static volatile int menu_asked = -1;         /* (the Insert menu opened or closed, likewise) */
+static volatile int wheel_asked = -1;        /* (the item wheel opened or closed, from the input thread: applied on this one) */
 static volatile int restart_asked;           /* (the Insert menu's Restart now: the window closes as by the player) */
 static volatile int quit_asked;              /* (the Insert menu's Quit game: likewise, with no restart) */
 
+/* (relink) The item wheel (host/oot_wheel.c) for the mouse, matching host/display.c: while it is open the mouse is let
+   go and centred, hidden until it moves 5 window units; left click picks and closes the wheel, mouse wheel turns pages */
+static volatile LONG wheel_click, wheel_click_x, wheel_click_y, wheel_notches;
+static int wheel_open_now, captured_before_wheel, wheel_cursor_hidden;
+static LONG wheel_mx, wheel_my;
+
 /* PostMessageA to the window (host/posix/win32_posix.c): WM_APP + 7, the Insert menu's Fullscreen row, WM_APP + 8 the
-   menu opened or closed, WM_APP + 9 its Restart now, WM_APP + 10 its Quit game (host/display.c's) */
+   menu opened or closed, WM_APP + 9 its Restart now, WM_APP + 10 its Quit game, WM_APP + 20 the item wheel */
 __attribute__((visibility("default"))) void hos_posix_post_message(uint32_t msg, uintptr_t wp, intptr_t lp) {
     (void)lp;
     if (msg == WM_APP + 7) __atomic_store_n(&fullscreen_asked, wp ? 1 : 0, __ATOMIC_RELEASE);
     if (msg == WM_APP + 8) __atomic_store_n(&menu_asked, wp ? 1 : 0, __ATOMIC_RELEASE);
     if (msg == WM_APP + 9) __atomic_store_n(&restart_asked, 1, __ATOMIC_RELEASE);
     if (msg == WM_APP + 10) __atomic_store_n(&quit_asked, 1, __ATOMIC_RELEASE);
+    if (msg == WM_APP + 20) __atomic_store_n(&wheel_asked, wp ? 1 : 0, __ATOMIC_RELEASE);
+}
+static void wheel_cursor(int hidden) {
+    if (hidden == wheel_cursor_hidden) return;
+    wheel_cursor_hidden = hidden;
+    hos_sdl_show_cursor(!hidden);
+}
+static void wheel_mouse(int open) {
+    if (open == wheel_open_now) return;
+    wheel_open_now = open;
+    InterlockedExchange(&wheel_click, 0), InterlockedExchange(&wheel_notches, 0);
+    if (open) {
+        captured_before_wheel = (int)mouse_captured && !menu_open;
+        if (captured_before_wheel) {
+            mouse_capture(0);
+            int ww = 0, wh = 0;
+            hos_sdl_window_size(window, &ww, &wh);
+            if (ww > 0 && wh > 0) {
+                hos_sdl_warp_mouse(window, (float)(ww / 2), (float)(wh / 2));
+                ptr_x = ww / 2, ptr_y = wh / 2, ptr_in = 1;
+            }
+        }
+        wheel_mx = ptr_x, wheel_my = ptr_y;
+        wheel_cursor(1);
+    } else {
+        wheel_cursor(0);
+        if (captured_before_wheel && !menu_open && hos_posix_window[0]) mouse_capture(1);
+        captured_before_wheel = 0;
+    }
 }
 /* the menu opened: the mouse let go (its capture kept for later); closed: the capture back, if the window still has the focus */
 static int captured_before_menu;
@@ -167,6 +255,7 @@ static void menu_mouse(int open) {
     if (open == menu_open) return;
     menu_open = open;
     if (open) {
+        wheel_cursor(0);
         captured_before_menu = (int)mouse_captured;
         mouse_capture(0);
         InterlockedExchange(&ptr_pressed, 0), InterlockedExchange(&ptr_wheel, 0);
@@ -199,8 +288,9 @@ int hos_display_init(void) {
         hos_log("display: SDL_Init: %s: no window", hos_sdl_error());
         return 0;
     }
-    int w, h;
+    int w = 0, h = 0;
     if (hos_sdl_desktop_size(&w, &h)) hos_posix_window[1] = w, hos_posix_window[2] = h;
+    hos_log("display: SDL%d video driver %s (%dx%d)", hos_sdl_load(), hos_sdl_video_driver(), w, h);
     sdl_ready = 1;
     return 1;
 }
@@ -268,6 +358,7 @@ void hos_display_loop(void) {
                     break;
                 case HOS_SDL_EV_FOCUS_LOST:
                     hos_posix_window[0] = 0;
+                    wheel_cursor(0);
                     mouse_capture(0);
                     ptr_in = 0, ptr_held = 0;
                     break;
@@ -279,16 +370,32 @@ void hos_display_loop(void) {
                     ptr_in = 1;
                     break;
                 case HOS_SDL_EV_KEY_DOWN: {
-                    const int scancode = e.scancode, mod = e.mod;
-                    if (e.scancode == 41) mouse_capture(0);   /* Esc */
-                    if (!e.repeat && (scancode == 68 || (scancode == 40 && (mod & 0x300)))) set_fullscreen(!fullscreen);   /* F11, Alt+Enter */
+                    extern void hos_vk_note_key_press(unsigned key);
+                    const int scancode = e.scancode, mod = e.mod, vk = scancode_to_vk(scancode);
+                    if (!e.repeat && vk) hos_vk_note_key_press((unsigned)vk);
+                    if (scancode == 41) mouse_capture(0);   /* Esc */
+                    if (!e.repeat) {
+                        int rx_option(int id, int otherwise);
+                        const int full_key = rx_option(73, VK_F11);   /* (HOS_OPT_KEY_FULLSCREEN, gpu/vk/vk_menu.h) */
+                        if ((full_key && vk == full_key) || (scancode == 40 && (mod & 0x300)))
+                            set_fullscreen(!fullscreen);
+                    }
                     break;
                 }
                 case HOS_SDL_EV_MOUSE_DOWN:
                     ptr_x = (LONG)e.x, ptr_y = (LONG)e.y, ptr_in = 1;
                     InterlockedOr(&ptr_held, (LONG)sdl_button_bit(e.button));
                     if (menu_open) InterlockedOr(&ptr_pressed, (LONG)sdl_button_bit(e.button));   /* (the menu's click) */
-                    else if (renderer && !mouse_captured) mouse_capture(1);
+                    else if (wheel_open_now && e.button == 1) {   /* (relink: the item wheel's click, not a capture) */
+                        int ww = 0, wh = 0, pw = 0, ph = 0;
+                        hos_sdl_window_size(window, &ww, &wh);
+                        hos_sdl_pixel_size(window, &pw, &ph);
+                        if (ww > 0 && wh > 0 && pw > 0 && ph > 0) {
+                            InterlockedExchange(&wheel_click_x, (LONG)((int64_t)(LONG)e.x * pw / ww));
+                            InterlockedExchange(&wheel_click_y, (LONG)((int64_t)(LONG)e.y * ph / wh));
+                            InterlockedExchange(&wheel_click, 1);
+                        }
+                    } else if (renderer && !mouse_captured) mouse_capture(1);
                     break;
                 case HOS_SDL_EV_MOUSE_UP:
                     ptr_x = (LONG)e.x, ptr_y = (LONG)e.y;
@@ -296,9 +403,14 @@ void hos_display_loop(void) {
                     break;
                 case HOS_SDL_EV_MOUSE_WHEEL:
                     if (menu_open) InterlockedExchangeAdd(&ptr_wheel, (LONG)(e.wheel * 120));
+                    else if (wheel_open_now) InterlockedExchangeAdd(&wheel_notches, (LONG)(e.wheel * 120));
                     break;
                 case HOS_SDL_EV_MOUSE_MOTION:
-                    if (!mouse_captured) ptr_x = (LONG)e.x, ptr_y = (LONG)e.y, ptr_in = 1;
+                    if (!mouse_captured) {
+                        ptr_x = (LONG)e.x, ptr_y = (LONG)e.y, ptr_in = 1;
+                        if (wheel_open_now && wheel_cursor_hidden && (abs(ptr_x - wheel_mx) > 4 || abs(ptr_y - wheel_my) > 4))
+                            wheel_cursor(0);
+                    }
                     if (mouse_captured) {   /* (SDL3's motion comes in fractions of a pixel: the remainders kept for the next) */
                         static float rx, ry;
                         rx += e.dx, ry += e.dy;
@@ -315,6 +427,8 @@ void hos_display_loop(void) {
         if (asked >= 0) set_fullscreen(asked);
         const int menu = __atomic_exchange_n(&menu_asked, -1, __ATOMIC_ACQ_REL);
         if (menu >= 0) menu_mouse(menu);
+        const int wheel = __atomic_exchange_n(&wheel_asked, -1, __ATOMIC_ACQ_REL);
+        if (wheel >= 0) wheel_mouse(wheel);
         const int restart = __atomic_load_n(&restart_asked, __ATOMIC_ACQUIRE);
         if (restart || __atomic_load_n(&quit_asked, __ATOMIC_ACQUIRE)) {
             if (restart) hos_relaunch_ask();
@@ -325,10 +439,23 @@ void hos_display_loop(void) {
     }
 }
 
-/* (relink) The item wheel's mouse (host/display.c on Windows): not here yet, the wheel takes the stick only */
-int hos_mouse_wheel_take(void) { return 0; }
-void hos_wheel_mouse_open(int open) { (void)open; }
+/* (relink) The item wheel's mouse (host/oot_wheel.c, matching host/display.c) */
+void hos_wheel_mouse_open(int open) { __atomic_store_n(&wheel_asked, open ? 1 : 0, __ATOMIC_RELEASE); }
+int hos_mouse_wheel_take(void) {
+    const LONG v = InterlockedExchange(&wheel_notches, 0);
+    if (v % 120) InterlockedExchangeAdd(&wheel_notches, v % 120);   /* (a part of a notch: kept) */
+    return (int)(v / 120);
+}
 int hos_wheel_pointer(int32_t *x, int32_t *y, int32_t *w, int32_t *h, int *clicked, int32_t *click_x, int32_t *click_y) {
-    *x = *y = *w = *h = 0, *clicked = 0, *click_x = *click_y = 0;
-    return 0;
+    *clicked = (int)InterlockedExchange(&wheel_click, 0);
+    *click_x = wheel_click_x, *click_y = wheel_click_y;
+    *x = *y = *w = *h = 0;
+    if (!window || mouse_captured) return 0;
+    int ww = 0, wh = 0, pw = 0, ph = 0;
+    hos_sdl_window_size(window, &ww, &wh);
+    hos_sdl_pixel_size(window, &pw, &ph);
+    if (ww <= 0 || wh <= 0 || pw <= 0 || ph <= 0) return 0;
+    *x = (int32_t)((int64_t)ptr_x * pw / ww), *y = (int32_t)((int64_t)ptr_y * ph / wh);
+    *w = pw, *h = ph;
+    return ptr_in && hos_posix_window[0];
 }

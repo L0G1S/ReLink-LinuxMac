@@ -122,7 +122,7 @@ int hos_output_auto_pick(void) {
     dm.dmSize = sizeof dm;
     const int h = EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &dm) ? (int)dm.dmPelsHeight : 0;
 #else
-    const int h = 0;
+    const int h = GetSystemMetrics(SM_CYSCREEN);
 #endif
     return h >= 1440 ? 1 : h >= 1152 || h == 0 ? 0 : 3;
 }

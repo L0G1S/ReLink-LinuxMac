@@ -309,7 +309,7 @@ int output_auto_pick() {
     dm.dmSize = sizeof dm;
     const int h = EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm) ? (int)dm.dmPelsHeight : 0;
 #else
-    const int h = 0;
+    const int h = GetSystemMetrics(SM_CYSCREEN);
 #endif
     return h >= 1440 ? 1 : h >= 1152 || h == 0 ? 0 : 3;
 }
@@ -3644,7 +3644,11 @@ void menu_store_screenshot(std::vector<uint8_t>&& rgba, uint32_t w, uint32_t h) 
         const size_t slash = path.find_last_of("\\/");
         const std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
         logf("menu: screenshot %ux%u %s%s (%.0f ms)", w, h, saved ? "written to " : "NOT written: ", path.empty() ? "no game folder" : path.c_str(), ms);
+#ifdef _WIN32
         if (saved) snprintf(notice_text, sizeof notice_text, "Screenshot saved: screenshots\\%s", name.c_str());
+#else
+        if (saved) snprintf(notice_text, sizeof notice_text, "Screenshot saved: screenshots/%s", name.c_str());
+#endif
         else snprintf(notice_text, sizeof notice_text, "The screenshot could not be saved");
         notice_new.store(true, std::memory_order_release);
         notice_until.store(prof_now() + 2500000000LL, std::memory_order_relaxed);
@@ -3834,8 +3838,15 @@ void menu_tick() {
     }
     // (relink) F12: a screenshot of the game's picture (vk_screenshot.h), menu open or not; not while a control waits for
     // its key in the menu (the key is that control's then)
-    if (hotkey_vk(opts.key_shot) && host && host->take_key_press && host->take_key_press(hotkey_vk(opts.key_shot)) && mine && !listening)
-        screenshot_want.store(true, std::memory_order_relaxed);
+    {
+        static bool shot_held = false;
+        const int shot_vk = hotkey_vk(opts.key_shot);
+        const bool shot_down = shot_vk && mine && key_is_down(shot_vk);
+        const bool shot_press =
+            shot_vk && mine && (host && host->take_key_press ? host->take_key_press(shot_vk) != 0 : shot_down && !shot_held);
+        shot_held = shot_down;
+        if (shot_press && !listening) screenshot_want.store(true, std::memory_order_relaxed);
+    }
     // (relink) the gamepads, by position: Home, or Select and Start together, as Insert; the D-pad as the arrows,
     // the bottom face button as Enter, the right one as Esc (not while a binding waits for its button)
     static uint32_t pad_held = 0;
