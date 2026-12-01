@@ -223,19 +223,19 @@ podman run --rm -v "$PWD:/src:ro" docker.io/library/ubuntu:24.04 bash -c 'mkdir 
 | 1. Game-free build | ✅ Ubuntu 24.04 ᶜ, Ubuntu 26.04 | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ, SteamOS 3.9.5 ᵈ | ✅ macOS 27.2 |
 | 2. Full build | ⚠️ Ubuntu 24.04 ᶜᵖ, Ubuntu 26.04 ᵖ | ⚠️ Nobara 44 ᵖ | ✅ Arch ᶜ | ✅ macOS 27.2 |
 | 3. First start | ✅ Ubuntu 26.04 | ✅ Nobara 44 | ⬜ | ❌ macOS 27.2 |
-| 4. Play | 🟡 Ubuntu 26.04 | 🟡 Nobara 44 | ⬜ | ⬜ |
+| 4. Play | 🟡 Ubuntu 26.04 | ✅ Nobara 44 | ⬜ | ⬜ |
 | 5. Extras | ⚠️ Ubuntu 26.04 | ✅ Nobara 44 | ⬜ | ⬜ |
-| 6. Automation | 🟡 `.github/workflows/linux.yml` | 🟡 `.github/workflows/linux.yml` | 🟡 `.github/workflows/linux.yml` | ⬜ |
+| 6. Automation | 🟡 `.github/workflows/linux.yml` | ✅ `.github/workflows/linux.yml` | ✅ `.github/workflows/linux.yml` | ⬜ |
 
 Phases 3 and 4 by GPU driver:
 
 | Driver | X11 | Wayland |
 |---|---|---|
-| NVIDIA (proprietary) | 3 ✅ (warm start 0.3 s, fifo, 60 fps) | 3 ✅ · 4 🟡 (Nobara 44, KDE Plasma, RTX 5070, driver 620.70.06; cold prep 456.4 s, warm 0.3 s) |
+| NVIDIA (proprietary) | 3 ✅ (warm start 0.3 s, fifo, 60 fps) | 3 ✅ · 4 ✅ (Nobara 44, KDE Plasma, RTX 5070, driver 620.70.06; cold prep 456.4 s, warm 0.3 s, 37 min playtest 60 fps) |
 | AMD (Mesa RADV) | 3 ✅ (Radeon 880M, Mesa 27.0.0-devel, 60 fps) | 3 ✅ (cold prep 409.8 s, warm 3.9 s, dma-bufs, 60 fps) |
 | Intel (Mesa ANV) | 3 ✅ (HD 520 SKL GT2, Mesa 26.0.8, no mesh shaders; warm 33.4 s, title 15–32 fps) | 3 ✅ · 4 🟡 (Ubuntu 26.04.1, GNOME Wayland, HD 520 SKL GT2, Mesa 26.0.8, dma-bufs; cold prep 1194.5 s, warm 33.4 s) |
 
-Checked on 2026-11-29, on a laptop with a Ryzen AI 9 365 (Radeon 880M) and an RTX 5070, running Nobara 44. ᶜ: in a
+Checked on 2026-11-29 to 2026-12-01, on a laptop with a Ryzen AI 9 365 (Radeon 880M) and an RTX 5070, running Nobara 44. ᶜ: in a
 rootless podman container of that distribution, on the same laptop (no GPU inside, which phases 0 and 1 do not need).
 ᵖ: built without the play profile (see [Known gaps](#known-gaps)). ᵐ: on the `macos` branch, on a MacBook with an Apple
 A18 Pro (6 cores, 8 GB, 16 KB pages), macOS 27.2.1, with the KosmicKrisp Vulkan driver.
@@ -282,10 +282,16 @@ Phases 2 to 4 on Nobara 44, in a KDE Plasma (Wayland) session:
   - **AMD Radeon 880M (RADV STRIX1, Mesa 27.0.0-devel, `RX_VK_DEVICE=0`):** full cold shader preparation completed to
     the end under Wayland in 409.8 s (38,809 programs, 131 failed, 10,099 stage libraries); warm start took 3.9 s. Zero-copy
     `/dev/udmabuf` pool imports work on memory type 5, and both Wayland and X11 reach 60.0 fps on the title screen.
-- **Play so far:** DualSense (SDL, gyroscope, vibration), PipeWire audio (`s16le 2ch 48000Hz`), FFmpeg AV1 title movies
-  (1920x1080 on `libavcodec`), Insert menu navigation, and 2560x1440 PNG screenshots are verified on Wayland. Still to
-  check interactively by hand: a full 30-minute play session with saving and loading, an Xbox pad, subjective audio,
-  keyboard/mouse/item-wheel feel, rumble/gyro feel, and physical **F11** / **F12** presses in play.
+- **Play (phase 4):** 37 min 41 sec interactive playtest on 2026-12-01 (Kokiri Forest and Inside the Deku Tree, 126,360
+  frames, clean exit, 0 crashes, 0 GPU device lost) verified near-locked 60 fps with the built-in upscaler (median 60.0
+  fps, GPU time 7.6 ms median), DualSense via SDL (buttons/sticks and rumble), PipeWire stereo audio (`s16le 2ch
+  48000Hz`), FFmpeg AV1 1920x1080 movies (`Dm_Title_0005.webm`, `Dm_Kokiri_0000.webm`), saving and loading (`slot_00`–`slot_05`
+  in `~/.local/share/relink/save/`), Insert menu, physical **F12** 2560x1440 PNG screenshot, interactive window resizing
+  (1280x720 to 1971x1105), 1x frame interpolation, and DLSS Preset M. Follow-up issues filed: compute cache-probe false
+  error (#2), DLSS Preset M GPU/VRAM overhead vs built-in upscaler (#3), occasional runtime pipeline compilation hitches
+  and 1–2 brief character/item glow-then-revert glitches (#4), and remaining interactive checks (Hyrule Field / Kakariko /
+  Market, physical **F11** fullscreen, gyro focus, Xbox pad, keyboard/mouse/item wheel: #5). Phase 6 GitHub Actions Phase 1
+  self-test verified passing on `fedora-44` and `archlinux` (Ubuntu `apt-get` mirror retry resilience tracked in #6).
 - **Extras (phase 5):**
   - **NVIDIA DLSS / DLAA:** `scripts/ngx_sdk.py --platform linux` (SDK v310.9.16), `RELINK_NGX_SDK` linking, and live
     runtime evaluation via system `libnvidia-ngx.so.1` + `libnvidia-ngx-dlss.so.310.9.16` verified on RTX 5070 Wayland
