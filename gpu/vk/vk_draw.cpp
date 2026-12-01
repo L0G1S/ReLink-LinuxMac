@@ -8687,7 +8687,13 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background) {
     // did not end, and the next start goes without it. Those libraries are then built when a draw first needs them
     const std::string warming = path + ".warming";
     bool warm = gpl_wanted() && !getenv("RX_VK_NO_WARM") && !background;
-    bool warm_cs = !getenv("RX_VK_NO_WARM") && !background;
+    // (relink) Intel Mesa ANV's brw compiler stalls for tens of minutes and can OOM on 18+ GB hosts when warming up to 64
+    // texture variants of every compute shader in the seed; leave compute warming off there unless RX_VK_WARM_COMPUTE=1
+    // (precompile_run still warms the shipped compute list with its stall guard, and play builds the rest on first use)
+    const bool intel_anv_skip_cs = driver_id_once() == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA && !getenv("RX_VK_WARM_COMPUTE");
+    bool warm_cs = !getenv("RX_VK_NO_WARM") && !intel_anv_skip_cs && !background;
+    if (intel_anv_skip_cs && !background && !getenv("RX_VK_NO_WARM"))
+        logf("vk: Intel Mesa ANV: skipping eager compute-variant warming during shader preparation (RX_VK_WARM_COMPUTE=1 to force)");
     if (background) {
     } else if (FILE* f = fopen(warming.c_str(), "rb")) {
         fclose(f);
