@@ -1,0 +1,81 @@
+# Phase 1 (game-free self-test) across the three Linux distribution families on every push and pull request.
+# Runs ./setup.sh --selftest --yes inside clean containers (Ubuntu, Fedora, Arch), matching the README's container command.
+name: Linux
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  selftest:
+    name: Phase 1 (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-24.04
+            image: docker.io/library/ubuntu:24.04
+            pre: ""
+          - name: ubuntu-26.04
+            image: docker.io/library/ubuntu:26.04
+            pre: ""
+          - name: fedora-44
+            image: registry.fedoraproject.org/fedora:44
+            pre: ""
+          - name: archlinux
+            image: docker.io/library/archlinux:latest
+            pre: "pacman -Syu --noconfirm"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run ./setup.sh --selftest --yes
+        env:
+          CONTAINER_IMAGE: ${{ matrix.image }}
+          CONTAINER_PRE: ${{ matrix.pre }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/selftest-out"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src:ro" \
+            -v "$RUNNER_TEMP/selftest-out:/out" \
+            -e CONTAINER_PRE \
+            "$CONTAINER_IMAGE" \
+            bash -euo pipefail -c '
+              if [ -n "$CONTAINER_PRE" ]; then
+                eval "$CONTAINER_PRE"
+              fi
+              mkdir -p /build
+              tar -C /src --exclude=./.git --exclude=./.relink --exclude=./work --exclude=./.env -cf - . | tar -C /build -xf -
+              cd /build
+              status=0
+              ./setup.sh --selftest --yes || status=$?
+              if [ -d /build/.relink/selftest ]; then
+                cp -a /build/.relink/selftest/. /out/ || true
+              fi
+              exit "$status"
+            '
+
+      - name: Upload selftest report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selftest-${{ matrix.name }}
+          path: ${{ runner.temp }}/selftest-out/
+          if-no-files-found: warn

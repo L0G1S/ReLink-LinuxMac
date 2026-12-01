@@ -219,13 +219,13 @@ podman run --rm -v "$PWD:/src:ro" docker.io/library/ubuntu:24.04 bash -c 'mkdir 
 
 | Phase | Ubuntu / Debian | Fedora / Nobara | Arch | macOS ᵐ |
 |---|---|---|---|---|
-| 0. Setup | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ, SteamOS 3.9.5 ᵈ | ✅ macOS 27.2 |
-| 1. Game-free build | ✅ Ubuntu 24.04 ᶜ | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ, SteamOS 3.9.5 ᵈ | ✅ macOS 27.2 |
-| 2. Full build | ⚠️ Ubuntu 24.04 ᶜᵖ | ⚠️ Nobara 44 ᵖ | ✅ Arch ᶜ | ✅ macOS 27.2 |
-| 3. First start | ⬜ | ✅ Nobara 44 | ⬜ | ❌ macOS 27.2 |
-| 4. Play | ⬜ | 🟡 Nobara 44 | ⬜ | ⬜ |
-| 5. Extras | ⬜ | ✅ Nobara 44 | ⬜ | ⬜ |
-| 6. Automation | ⬜ | ⬜ | ⬜ | ⬜ |
+| 0. Setup | ✅ Ubuntu 24.04 ᶜ, Ubuntu 26.04 | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ, SteamOS 3.9.5 ᵈ | ✅ macOS 27.2 |
+| 1. Game-free build | ✅ Ubuntu 24.04 ᶜ, Ubuntu 26.04 | ✅ Nobara 44, Fedora 44 ᶜ | ✅ Arch ᶜ, SteamOS 3.9.5 ᵈ | ✅ macOS 27.2 |
+| 2. Full build | ⚠️ Ubuntu 24.04 ᶜᵖ, Ubuntu 26.04 ᵖ | ⚠️ Nobara 44 ᵖ | ✅ Arch ᶜ | ✅ macOS 27.2 |
+| 3. First start | ✅ Ubuntu 26.04 | ✅ Nobara 44 | ⬜ | ❌ macOS 27.2 |
+| 4. Play | 🟡 Ubuntu 26.04 | 🟡 Nobara 44 | ⬜ | ⬜ |
+| 5. Extras | ⚠️ Ubuntu 26.04 | ✅ Nobara 44 | ⬜ | ⬜ |
+| 6. Automation | 🟡 `.github/workflows/linux.yml` | 🟡 `.github/workflows/linux.yml` | 🟡 `.github/workflows/linux.yml` | ⬜ |
 
 Phases 3 and 4 by GPU driver:
 
@@ -233,7 +233,7 @@ Phases 3 and 4 by GPU driver:
 |---|---|---|
 | NVIDIA (proprietary) | 3 ✅ (warm start 0.3 s, fifo, 60 fps) | 3 ✅ · 4 🟡 (Nobara 44, KDE Plasma, RTX 5070, driver 620.70.06; cold prep 456.4 s, warm 0.3 s) |
 | AMD (Mesa RADV) | 3 ✅ (Radeon 880M, Mesa 27.0.0-devel, 60 fps) | 3 ✅ (cold prep 409.8 s, warm 3.9 s, dma-bufs, 60 fps) |
-| Intel (Mesa ANV) | ⬜ | ⬜ |
+| Intel (Mesa ANV) | 3 ✅ (HD 520 SKL GT2, Mesa 26.0.8, no mesh shaders; warm 33.4 s, title 15–32 fps) | 3 ✅ · 4 🟡 (Ubuntu 26.04.1, GNOME Wayland, HD 520 SKL GT2, Mesa 26.0.8, dma-bufs; cold prep 1194.5 s, warm 33.4 s) |
 
 Checked on 2026-11-29, on a laptop with a Ryzen AI 9 365 (Radeon 880M) and an RTX 5070, running Nobara 44. ᶜ: in a
 rootless podman container of that distribution, on the same laptop (no GPU inside, which phases 0 and 1 do not need).
@@ -299,11 +299,19 @@ Phases 2 to 4 on Nobara 44, in a KDE Plasma (Wayland) session:
     (`QueryDisplayHdrStatus -> on`, 1000 nits, 203 nits paper white) at 60 fps, and tonemapped F12 screenshots are clean.
   - **`--update`:** verified (2 min 11 s incremental rebuild, shader cache preserved).
 
+Phases 0 to 5 on Ubuntu 26.04.1 LTS (Resolute Raccoon, Linux 7.0.0, GNOME Wayland), on a ThinkPad with an Intel Core i5-6300U (4 threads, 18 GB RAM) and Intel HD Graphics 520 (SKL GT2, Mesa 26.0.8 ANV, no mesh shaders):
+
+- **Setup & self-test (phases 0 and 1):** `./setup.sh --no-build` and `./setup.sh --selftest` both passed (`relink_vk.so` 7 MB in 364 s, 44 host sources linked, 22/22 game-free tests passed, 2 skipped).
+- **Build (phase 2):** full build from `.nup` completed in 2 h 25 min 44 s (2 h 20 min 12 s compiling, 0 failed, without the play profile). Incremental `./setup.sh --update` (with `RELINK_KEEP_BUILD_FILES=1`) rebuilt in 5 min 28 s (42 s compiling) while preserving saves and the 6.7 GB `relink_programs.bin` shader cache.
+- **First start (phase 3):** Intel Mesa ANV (`VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA`), non-mesh-shader compute fallback (issue 640), zero-copy `/dev/udmabuf` pool imports, and both Wayland (1600x900 mailbox) and X11 (`SDL_VIDEO_DRIVER=x11`, 1280x720 mailbox) verified. Cold shader preparation (38,809 programs) completed in 1194.5 s; warm starts take 33.4 s and render the 3D title screen cleanly (15–32 fps on title/intro).
+- **Play & extras (phases 4 and 5):** PipeWire 1.6.2 stereo audio + 48 kHz Opus voice decoding, FFmpeg 62.11.100 AV1 1920x1080 intro movies, `~/.local/share/relink` save mounting, live RomFS mod override, `nx2/test_exefs_mods.py` (27/27), and `./setup.sh --update` verified. Hardware-dependent items not applicable on this laptop: NVIDIA DLSS, HDR10 (SDR panel), and physical gamepads; interactive gameplay/hotkeys left for manual play.
+
 The compilers and FFmpeg the rows were built with:
 
 | | clang | FFmpeg (libavcodec) | Python | Play profile |
 |---|---|---|---|---|
 | Ubuntu 24.04 | 18.1.3 | 60.31 | 3.12 | not readable (built without it) |
+| Ubuntu 26.04 | 21.1.8 | 62.11 | 3.14 | not readable (built without it) |
 | Nobara 44, Fedora 44 | 22.1.8 | 62.28 | 3.14 | not readable (built without it) |
 | Arch | 23.1.5 | 63.24 | 3.14 | readable |
 | macOS 27.2 | 23.1.6 (Homebrew's LLVM) | FFmpeg 9.1 | 3.13 | readable |
@@ -324,6 +332,11 @@ The compilers and FFmpeg the rows were built with:
 
 Fixed in this fork so far:
 
+- Cold shader preparation on Intel Mesa ANV (`VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA`, e.g. Skylake HD 520 on Mesa 26.0.8)
+  stalled for tens of minutes on single compute shaders and triggered the Linux OOM killer on an 18 GB + 8 GB swap host
+  while eagerly compiling up to 64 texture variants per seed compute shader (`warm_cs` in `gpu/vk/vk_draw.cpp`). Eager
+  compute-variant warming is now skipped by default on Intel Mesa ANV (`RX_VK_WARM_COMPUTE=1` to force); `precompile_run`
+  still warms the shipped compute list with its stall guard, and play builds the rest on demand.
 - `relink_vk.so` did not compile on Linux at 0.7.9.4: `gpu/vk/vk_draw.cpp` reads the free memory through the Windows call
   `GlobalMemoryStatusEx`. The POSIX layer has it now (`host/posix/win32_posix.c`, from `/proc/meminfo`: RAM and swap,
   or the kernel's own commit limit under strict overcommit).
